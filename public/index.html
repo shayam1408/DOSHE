@@ -34,6 +34,14 @@
         </button>
       </nav>
 
+      <!-- Persistent Mini-Sprint HUD (visible outside 01 Focus Gate while active/paused) -->
+      <div class="mini-sprint-pill is-hidden" id="mini-sprint-hud" role="button" tabindex="0" title="Click to return to 01 Focus Gate">
+        <span class="mini-sprint-dot" aria-hidden="true"></span>
+        <span class="mini-sprint-time mono" id="mini-sprint-time">25:00</span>
+        <span class="mini-sprint-intent" id="mini-sprint-intent">Deep Focus</span>
+        <button type="button" class="mini-sprint-btn mono" id="mini-sprint-toggle-btn">Pause</button>
+      </div>
+
       <div class="topbar-actions">
         <button class="urge-trigger" id="open-urge-shield" type="button" title="Trigger 15s Anti-Doomscroll Cooldown">
           <span class="urge-dot"></span>
@@ -66,40 +74,93 @@
       </div>
     </header>
 
-    <!-- Collapsible Spotify Focus Drawer -->
-    <section class="spotify-drawer is-hidden" id="spotify-drawer" aria-label="Spotify Focus Audio Drawer">
+    <!-- Collapsible Music Focus Drawer (Spotify + YouTube Music Tabs) -->
+    <section class="spotify-drawer is-hidden" id="spotify-drawer" aria-label="Music Focus Audio Drawer">
       <div class="spotify-drawer-inner hud-card">
         <div class="spotify-drawer-top">
           <div class="spotify-drawer-title">
-            <span class="mono-pill accent">AUDIO // SPOTIFY FOCUS</span>
-            <span class="mono note-time-meta">Compact official embed — persists across tabs</span>
+            <span class="mono-pill accent">AUDIO // MUSIC FOCUS</span>
+            <div class="music-source-tabs" role="tablist" aria-label="Audio Embed Provider">
+              <button type="button" class="chip-btn is-active" data-music-tab="spotify" role="tab" aria-selected="true">Spotify</button>
+              <button type="button" class="chip-btn" data-music-tab="ytm" role="tab" aria-selected="false">YouTube Music</button>
+            </div>
+            <span class="mono note-time-meta">Persists across views</span>
           </div>
-          <div class="spotify-presets">
+          <button type="button" class="btn-ghost btn-sm" id="close-spotify-drawer">Hide</button>
+        </div>
+
+        <div id="music-panel-spotify">
+          <div class="spotify-presets" style="margin-bottom: 10px;">
             <button type="button" class="chip-btn" data-spotify-preset="playlist/37i9dQZF1DWZeKCadgRdKQ">Deep Focus</button>
             <button type="button" class="chip-btn" data-spotify-preset="playlist/37i9dQZF1DWWQRwui0ExPn">Lo-Fi Beats</button>
             <button type="button" class="chip-btn" data-spotify-preset="playlist/37i9dQZF1DX9sIqqvKsjG8">Instrumental Study</button>
-            <button type="button" class="btn-ghost btn-sm" id="close-spotify-drawer">Hide</button>
+          </div>
+          <form id="spotify-form" class="spotify-form">
+            <input
+              id="spotify-url-input"
+              type="text"
+              class="hud-input"
+              placeholder="Paste any Spotify playlist, album, or track URL (https://open.spotify.com/playlist/...)"
+              autocomplete="off"
+            />
+            <button type="submit" class="btn-primary btn-sm">Load Embed</button>
+          </form>
+          <div class="spotify-frame-wrap" id="spotify-frame-wrap">
+            <iframe
+              id="spotify-iframe"
+              class="spotify-iframe is-hidden"
+              height="152"
+              allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+              loading="lazy"
+              title="Spotify Focus Embed"
+            ></iframe>
           </div>
         </div>
-        <form id="spotify-form" class="spotify-form">
-          <input
-            id="spotify-url-input"
-            type="text"
-            class="hud-input"
-            placeholder="Paste any Spotify playlist, album, or track URL (https://open.spotify.com/playlist/...)"
-            autocomplete="off"
-          />
-          <button type="submit" class="btn-primary btn-sm">Load Embed</button>
-        </form>
-        <div class="spotify-frame-wrap" id="spotify-frame-wrap">
-          <iframe
-            id="spotify-iframe"
-            class="spotify-iframe is-hidden"
-            height="152"
-            allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
-            loading="lazy"
-            title="Spotify Focus Embed"
-          ></iframe>
+
+        <div id="music-panel-ytm" class="is-hidden">
+          <div class="spotify-presets" style="margin-bottom: 10px;">
+            <button type="button" class="chip-btn" data-ytm-preset="jfKfPfyJRdk" data-ytm-label="Lofi Hip Hop Radio">Lofi Hip Hop Radio</button>
+            <button type="button" class="chip-btn" data-ytm-preset="lCOF9LN_Zxs" data-ytm-label="Ambient Study Piano">Ambient Study Piano</button>
+            <button type="button" class="chip-btn" data-ytm-preset="4xDzrJKXOOY" data-ytm-label="Deep Focus Synthwave">Deep Focus Synthwave</button>
+            <button type="button" class="chip-btn" data-ytm-preset="Dx5qFachd3A" data-ytm-label="Rain &amp; Jazz">Rain &amp; Jazz</button>
+            <button type="button" class="chip-btn" data-ytm-preset="mPZkdNFkNps" data-ytm-label="Cozy Rain Focus">Cozy Rain Focus</button>
+            <button type="button" class="chip-btn" data-ytm-preset="WPni755-Krg" data-ytm-label="Classical Focus">Classical Focus</button>
+          </div>
+          <div class="ytm-forms-grid">
+            <form id="ytm-url-form" class="spotify-form">
+              <input
+                id="ytm-url-input"
+                type="text"
+                class="hud-input"
+                placeholder="Paste YouTube Song or Playlist URL (youtube.com / music.youtube.com)"
+                autocomplete="off"
+              />
+              <button type="submit" class="btn-primary btn-sm">Load Track</button>
+            </form>
+            <form id="ytm-search-form" class="spotify-form">
+              <input
+                id="ytm-search-input"
+                type="text"
+                class="hud-input"
+                placeholder="Search Songs / Streams..."
+                autocomplete="off"
+              />
+              <button type="submit" class="btn-ghost btn-sm">Search</button>
+            </form>
+          </div>
+          <div class="hint-text mono is-hidden" id="ytm-error" role="alert" style="margin-top:8px;"></div>
+          <div class="ytm-search-results is-hidden" id="ytm-search-results"></div>
+          <div class="spotify-frame-wrap" id="ytm-frame-wrap">
+            <iframe
+              id="ytm-iframe"
+              class="spotify-iframe ytm-audio-iframe is-hidden"
+              height="180"
+              allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+              referrerpolicy="strict-origin-when-cross-origin"
+              loading="lazy"
+              title="YouTube Music Focus Embed"
+            ></iframe>
+          </div>
         </div>
       </div>
     </section>

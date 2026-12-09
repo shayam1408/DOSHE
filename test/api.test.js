@@ -459,3 +459,24 @@ test('Task Backlog & Daily Top-3 (/api/tasks) CRUD, max-3 Top-3 limit, and sprin
     await srv.close();
   }
 });
+
+test('YouTube Music search (/api/yt-search) validation and graceful unconfigured fallback', async () => {
+  const srv = await startTestServer();
+  const prevKey = process.env.YOUTUBE_API_KEY;
+  delete process.env.YOUTUBE_API_KEY;
+  try {
+    const emptyRes = await fetch(`${srv.baseUrl}/api/yt-search`);
+    assert.equal(emptyRes.status, 400);
+
+    const searchRes = await fetch(`${srv.baseUrl}/api/yt-search?q=lofi+study`);
+    assert.equal(searchRes.status, 200);
+    const data = await searchRes.json();
+    assert.equal(data.ok, true);
+    assert.equal(data.configured, false);
+    assert.deepEqual(data.results, []);
+    assert.match(data.message, /Paste any YouTube/i);
+  } finally {
+    if (prevKey !== undefined) process.env.YOUTUBE_API_KEY = prevKey;
+    await srv.close();
+  }
+});

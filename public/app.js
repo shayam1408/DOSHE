@@ -31,6 +31,7 @@
     audioVolume: 0.07,
     audioVolumePct: 28,
     staticApiMode: false,
+    musicDrawerTab: 'spotify',
     activeTaskId: null,
     tasks: [],
     taskTagFilter: 'all',
@@ -1192,6 +1193,17 @@
         return runOfflineCoach(body);
       }
 
+      if (pathname === '/api/yt-search' && method === 'GET') {
+        const q = String(parsedUrl.searchParams.get('q') || '').trim();
+        if (!q) throw new Error('Missing search query (q).');
+        return {
+          ok: true,
+          configured: false,
+          results: [],
+          message: 'YOUTUBE_API_KEY is not configured. Paste any YouTube song or playlist URL above, or choose a preset.'
+        };
+      }
+
       return {};
     }
 
@@ -1229,6 +1241,31 @@
     return data;
   }
 
+  function syncMiniSprintHud() {
+    const hud = $('mini-sprint-hud');
+    if (!hud) return;
+    const isActiveStage = state.focusStage === 'micro' || state.focusStage === 'sprint';
+    const shouldShow = isActiveStage && state.activeView !== 'focus';
+    hud.classList.toggle('is-hidden', !shouldShow);
+    if (!shouldShow) return;
+
+    const remaining = state.focusStage === 'micro' ? state.microRemainingSec : state.sprintRemainingSec;
+    const intent = state.currentSession?.intention || (state.focusStage === 'micro' ? '2m Micro-Gate' : 'Deep Focus');
+    $('mini-sprint-time').textContent = formatSec(remaining);
+    $('mini-sprint-intent').textContent = intent;
+    $('mini-sprint-toggle-btn').textContent = state.timerPaused ? 'Resume' : 'Pause';
+    hud.classList.toggle('is-paused', state.timerPaused);
+  }
+
+  function toggleFocusTimerPause() {
+    if (state.focusStage !== 'micro' && state.focusStage !== 'sprint') return;
+    state.timerPaused = !state.timerPaused;
+    const label = state.timerPaused ? 'Resume' : 'Pause';
+    if ($('micro-pause-btn')) $('micro-pause-btn').textContent = label;
+    if ($('sprint-pause-btn')) $('sprint-pause-btn').textContent = label;
+    syncMiniSprintHud();
+  }
+
   // --- View & Stage Navigation ---
   function switchView(viewName) {
     state.activeView = viewName;
@@ -1238,6 +1275,7 @@
     document.querySelectorAll('.view-panel').forEach((panel) => {
       panel.classList.toggle('is-active', panel.id === `view-${viewName}`);
     });
+    syncMiniSprintHud();
     if (viewName === 'telemetry') {
       loadTelemetryAndVault();
     }
@@ -1248,6 +1286,7 @@
     ['gate', 'micro', 'sprint', 'reflection'].forEach((s) => {
       $(`stage-${s}`).classList.toggle('is-visible', s === stageName);
     });
+    syncMiniSprintHud();
   }
 
   function updateHalo(circleId, ratio) {
@@ -1343,6 +1382,7 @@
     if (state.sprintBreaches > 0) meta.push(`${state.sprintBreaches} BREACH`);
     $('micro-elapsed-meta').textContent = meta.length ? meta.join(' · ') : 'ENTRY THRESHOLD';
     updateHalo('micro-halo-circle', state.microRemainingSec / Math.max(1, state.microTotalSec));
+    syncMiniSprintHud();
   }
 
   function enterDeepSprint() {
@@ -1374,6 +1414,7 @@
     const breachPart = state.sprintBreaches > 0 ? ` · ${state.sprintBreaches} BREACH` : '';
     $('sprint-elapsed-meta').textContent = `${elapsedMin}m ELAPSED${switchPart}${breachPart}`;
     updateHalo('sprint-halo-circle', state.sprintRemainingSec / state.sprintTotalSec);
+    syncMiniSprintHud();
   }
 
   function computeActualMinutes() {
@@ -2411,8 +2452,144 @@
     const iframe = $('spotify-iframe');
     iframe.src = `https://open.spotify.com/embed/${embedPath}?utm_source=generator&theme=0`;
     iframe.classList.remove('is-hidden');
+    setMusicDrawerTab('spotify');
     toggleSpotifyDrawer(true);
     showToast('Spotify Focus embed loaded.');
+  }
+
+  function setMusicDrawerTab(tab) {
+    const nextTab = tab === 'ytm' ? 'ytm' : 'spotify';
+    state.musicDrawerTab = nextTab;
+    document.querySelectorAll('[data-music-tab]').forEach((btn) => {
+      const active = btn.dataset.musicTab === nextTab;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+    if ($('music-panel-spotify')) $('music-panel-spotify').classList.toggle('is-hidden', nextTab !== 'spotify');
+    if ($('music-panel-ytm')) $('music-panel-ytm').classList.toggle('is-hidden', nextTab !== 'ytm');
+  }
+
+  function extractYouTubeMusicTarget(input) {
+    const raw = String(input || '').trim();
+    if (!raw || /\s/.test(raw)) return null;
+    const directVideoId = extractYouTubeId(raw);
+    if (directVideoId && !raw.includes('list=')) {
+      return { kind: 'video', videoId: directVideoId, listId: '' };
+    }
+
+    try {
+      const hasProto = /^https?:\/\//i.test(raw);
+      if (!hasProto && !raw.includes('.')) return null;
+      const url = new URL(hasProto ? raw : `https://${raw}`);
+      const host = url.hostname.toLowerCase();
+      const allowed =
+        host === 'youtube.com' ||
+        host === 'www.youtube.com' ||
+        host === 'm.youtube.com' ||
+        host === 'music.youtube.com' ||
+        host === 'youtube-nocookie.com' ||
+        host === 'www.youtube-nocookie.com' ||
+        host === 'youtu.be' ||
+        host === 'www.youtu.be';
+      if (!allowed) return null;
+
+      const listId = url.searchParams.get('list') || '';
+      const validList = /^[A-Za-z0-9_-]{10,}$/.test(listId) ? listId : '';
+      const videoId = directVideoId || '';
+
+      if (!videoId && validList) {
+        return { kind: 'playlist', videoId: '', listId: validList };
+      }
+      if (videoId) {
+        return { kind: 'video', videoId, listId: validList };
+      }
+    } catch (_) {
+      return null;
+    }
+    return null;
+  }
+
+  function showYtmError(msg) {
+    const el = $('ytm-error');
+    if (!el) return;
+    if (msg) {
+      el.textContent = msg;
+      el.classList.remove('is-hidden');
+    } else {
+      el.textContent = '';
+      el.classList.add('is-hidden');
+    }
+  }
+
+  function loadYtmEmbed(rawUrlOrId, label = '') {
+    const target = extractYouTubeMusicTarget(rawUrlOrId);
+    if (!target) {
+      const err = 'Paste a valid YouTube / YouTube Music song or playlist URL (or 11-char ID).';
+      showYtmError(err);
+      showToast(err);
+      return;
+    }
+    showYtmError('');
+    const originParam = encodeURIComponent(window.location.origin);
+    const embedUrl = target.kind === 'playlist'
+      ? `https://www.youtube-nocookie.com/embed/videoseries?list=${encodeURIComponent(target.listId)}&rel=0&modestbranding=1&origin=${originParam}`
+      : `https://www.youtube-nocookie.com/embed/${target.videoId}?rel=0&modestbranding=1&iv_load_policy=3${target.listId ? `&list=${encodeURIComponent(target.listId)}` : ''}&origin=${originParam}`;
+
+    const iframe = $('ytm-iframe');
+    if (iframe) {
+      iframe.src = embedUrl;
+      iframe.classList.remove('is-hidden');
+    }
+    setMusicDrawerTab('ytm');
+    toggleSpotifyDrawer(true);
+    showToast(`Loaded YouTube Music: ${label || target.videoId || 'Playlist'}`);
+  }
+
+  async function searchYouTubeMusic(rawQuery) {
+    const q = String(rawQuery || '').trim();
+    const box = $('ytm-search-results');
+    if (!q) {
+      showYtmError('Enter a song, artist, or study stream query first.');
+      return;
+    }
+    showYtmError('');
+    if (box) {
+      box.classList.remove('is-hidden');
+      box.innerHTML = `<div class="ytm-empty-msg mono">Searching YouTube streams...</div>`;
+    }
+
+    try {
+      const data = await api(`/api/yt-search?q=${encodeURIComponent(q)}`);
+      const results = Array.isArray(data.results) ? data.results : [];
+      if (!results.length) {
+        const msg = data.message || 'No embeddable results found. Paste a direct URL above or pick a preset.';
+        if (box) box.innerHTML = `<div class="ytm-empty-msg">${escapeHtml(msg)}</div>`;
+        return;
+      }
+      if (box) {
+        box.innerHTML = results
+          .map(
+            (r) => `
+            <div class="ytm-result-row">
+              <div class="ytm-result-meta">
+                <span class="ytm-result-title">${escapeHtml(r.title)}</span>
+                <span class="ytm-result-channel mono">${escapeHtml(r.channel || r.videoId)}</span>
+              </div>
+              <button
+                type="button"
+                class="btn-primary btn-sm"
+                data-ytm-load-result="${escapeHtml(r.videoId)}"
+                data-ytm-result-title="${escapeHtml(r.title)}"
+              >Play</button>
+            </div>`
+          )
+          .join('');
+      }
+    } catch (err) {
+      if (box) {
+        box.innerHTML = `<div class="ytm-empty-msg">${escapeHtml(err.message || 'Search unavailable right now.')}</div>`;
+      }
+    }
   }
 
   // --- Anti-Doomscroll Urge Shield (with 3-Mode Diversion) ---
@@ -2645,16 +2822,26 @@
 
     // View 1: Micro-gate controls
     $('escalate-sprint-btn').addEventListener('click', () => enterDeepSprint());
-    $('micro-pause-btn').addEventListener('click', () => {
-      state.timerPaused = !state.timerPaused;
-      $('micro-pause-btn').textContent = state.timerPaused ? 'Resume' : 'Pause';
-    });
+    $('micro-pause-btn').addEventListener('click', toggleFocusTimerPause);
     $('micro-abort-btn').addEventListener('click', () => finishSprint('abandoned'));
 
     // View 1: Deep sprint controls
-    $('sprint-pause-btn').addEventListener('click', () => {
-      state.timerPaused = !state.timerPaused;
-      $('sprint-pause-btn').textContent = state.timerPaused ? 'Resume' : 'Pause';
+    $('sprint-pause-btn').addEventListener('click', toggleFocusTimerPause);
+
+    // Persistent Topbar Mini-Sprint HUD
+    $('mini-sprint-toggle-btn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleFocusTimerPause();
+    });
+    $('mini-sprint-hud').addEventListener('click', (e) => {
+      if (e.target.closest('#mini-sprint-toggle-btn')) return;
+      switchView('focus');
+    });
+    $('mini-sprint-hud').addEventListener('keydown', (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && !e.target.closest('#mini-sprint-toggle-btn')) {
+        e.preventDefault();
+        switchView('focus');
+      }
     });
     $('sprint-complete-btn').addEventListener('click', () => {
       const pctElapsed = state.sprintTotalSec > 0
@@ -2961,15 +3148,25 @@
     });
 
     // Tab-Switch, Window Blur & Strict Breach Telemetry across BOTH 2m Micro-Gate & Deep Focus Sprint
+    const isEmbeddedIframeFocused = () => {
+      const el = document.activeElement;
+      return Boolean(el && el.tagName === 'IFRAME' && ['yt-iframe', 'spotify-iframe', 'ytm-iframe'].includes(el.id));
+    };
+
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
         handleFocusLoss('Off-Tab Switch');
       }
     });
 
+    let blurCheckTimer = null;
     window.addEventListener('blur', () => {
-      if (document.activeElement && document.activeElement.tagName === 'IFRAME') return;
-      handleFocusLoss('Window Switch');
+      if (document.hidden || isEmbeddedIframeFocused()) return;
+      clearTimeout(blurCheckTimer);
+      blurCheckTimer = setTimeout(() => {
+        if (document.hidden || isEmbeddedIframeFocused()) return;
+        handleFocusLoss('Window Switch');
+      }, 45);
     });
 
     window.addEventListener('pagehide', () => {
@@ -2989,15 +3186,34 @@
       }
     });
 
-    // Spotify Focus Drawer
+    // Music Focus Drawer (Spotify + YouTube Music Tabs)
     $('open-spotify-drawer').addEventListener('click', () => toggleSpotifyDrawer());
     $('close-spotify-drawer').addEventListener('click', () => toggleSpotifyDrawer(false));
+    document.querySelectorAll('[data-music-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => setMusicDrawerTab(btn.dataset.musicTab));
+    });
     $('spotify-form').addEventListener('submit', (e) => {
       e.preventDefault();
       loadSpotifyEmbed($('spotify-url-input').value);
     });
     document.querySelectorAll('[data-spotify-preset]').forEach((btn) => {
       btn.addEventListener('click', () => loadSpotifyEmbed(btn.dataset.spotifyPreset));
+    });
+    document.querySelectorAll('[data-ytm-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => loadYtmEmbed(btn.dataset.ytmPreset, btn.dataset.ytmLabel || ''));
+    });
+    $('ytm-url-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      loadYtmEmbed($('ytm-url-input').value);
+    });
+    $('ytm-search-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      searchYouTubeMusic($('ytm-search-input').value);
+    });
+    $('ytm-search-results').addEventListener('click', (e) => {
+      const playBtn = e.target.closest('[data-ytm-load-result]');
+      if (!playBtn) return;
+      loadYtmEmbed(playBtn.dataset.ytmLoadResult, playBtn.dataset.ytmResultTitle || '');
     });
 
     // Task Backlog & Daily Top-3

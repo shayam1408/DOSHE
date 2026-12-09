@@ -782,6 +782,65 @@ function createApp(options = {}) {
     return res.json(payload);
   });
 
+  // GET /api/yt-search?q=... — YouTube Data API v3 proxy (graceful fallback when key unset)
+  app.get('/api/yt-search', async (req, res) => {
+    const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (!query) {
+      return res.status(400).json({
+        ok: false,
+        configured: Boolean(process.env.YOUTUBE_API_KEY),
+        results: [],
+        error: 'Missing search query (q).'
+      });
+    }
+
+    const apiKey = typeof process.env.YOUTUBE_API_KEY === 'string' ? process.env.YOUTUBE_API_KEY.trim() : '';
+    if (!apiKey) {
+      return res.json({
+        ok: true,
+        configured: false,
+        results: [],
+        message: 'YOUTUBE_API_KEY is not configured. Paste any YouTube song or playlist URL above, or choose a preset.'
+      });
+    }
+
+    try {
+      const endpoint =
+        `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&maxResults=5` +
+        `&q=${encodeURIComponent(query)}&key=${encodeURIComponent(apiKey)}`;
+      const ytRes = await fetch(endpoint);
+      const ytData = await ytRes.json().catch(() => ({}));
+      if (!ytRes.ok) {
+        return res.json({
+          ok: false,
+          configured: true,
+          results: [],
+          message: ytData.error?.message || `YouTube search unavailable (${ytRes.status}). Paste a YouTube URL or pick a preset.`
+        });
+      }
+
+      const results = Array.isArray(ytData.items)
+        ? ytData.items
+            .filter((item) => item?.id?.videoId)
+            .slice(0, 5)
+            .map((item) => ({
+              videoId: item.id.videoId,
+              title: item.snippet?.title || `Stream (${item.id.videoId})`,
+              channel: item.snippet?.channelTitle || ''
+            }))
+        : [];
+
+      return res.json({ ok: true, configured: true, results });
+    } catch (_) {
+      return res.json({
+        ok: false,
+        configured: true,
+        results: [],
+        message: 'Unable to reach YouTube Data API right now. Paste a YouTube URL or pick a preset.'
+      });
+    }
+  });
+
   // Fallback for invalid JSON payloads
   app.use((err, req, res, next) => {
     if (err && err.type === 'entity.parse.failed') {
