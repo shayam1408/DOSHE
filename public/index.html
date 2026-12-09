@@ -629,16 +629,52 @@
               <h2 class="pane-title">AI Study Coach — Synthesis &amp; Active Recall</h2>
             </div>
             <div class="coach-controls">
+              <span class="mono-pill" id="coach-mode-pill">OFFLINE MODE</span>
               <span class="mono coach-latency" id="coach-meta-badge">OFFLINE-READY (&lt;120ms)</span>
+              <button type="button" class="btn-ghost btn-sm" id="coach-key-btn" title="Optional personal Gemini API Key">API Key</button>
               <button type="button" class="btn-ghost btn-sm" data-coach-mode="summary">Summary</button>
               <button type="button" class="btn-ghost btn-sm" data-coach-mode="quiz">Quiz</button>
+              <button type="button" class="btn-ghost btn-sm" data-coach-mode="flashcards">Flashcards</button>
               <button type="button" class="btn-primary btn-sm" data-coach-mode="study_pack">Generate Study Pack</button>
+            </div>
+          </div>
+
+          <div class="coach-key-popover is-hidden" id="coach-key-popover">
+            <div class="coach-key-row">
+              <input
+                type="password"
+                id="coach-key-input"
+                class="hud-input"
+                placeholder="Optional Google AI Studio Gemini Key (stored locally in browser)"
+                autocomplete="off"
+              />
+              <button type="button" class="btn-primary btn-sm" id="coach-key-save-btn">Save Key</button>
+              <button type="button" class="btn-danger-ghost btn-sm" id="coach-key-clear-btn">Clear</button>
+              <button type="button" class="btn-ghost btn-sm" id="coach-key-close-btn">Close</button>
+            </div>
+            <div class="mono note-time-meta" style="margin-top:6px;">Stored privately in <code>doshe_v1_gemini_key</code> — never included in .json backups.</div>
+          </div>
+
+          <div class="coach-transcript-bar">
+            <button type="button" class="btn-ghost btn-sm" id="coach-transcript-toggle">+ Paste Transcript / Syllabus Context (Optional)</button>
+            <span class="mono note-time-meta" id="coach-transcript-count"></span>
+          </div>
+          <div class="coach-transcript-wrap is-hidden" id="coach-transcript-wrap">
+            <textarea
+              id="coach-transcript-input"
+              class="hud-textarea"
+              rows="4"
+              maxlength="14000"
+              placeholder="Paste a YouTube transcript, lecture syllabus, or study passage here to synthesize a real Summary, Quiz, Study Plan, or Flashcards..."
+            ></textarea>
+            <div class="coach-transcript-actions">
+              <button type="button" class="btn-ghost btn-sm" id="coach-transcript-clear-btn">Clear Context</button>
             </div>
           </div>
 
           <div class="coach-output" id="coach-output">
             <div class="coach-empty">
-              Capture one or more timestamped notes above, then click <strong>Generate Study Pack</strong> to synthesize takeaways, a clickable concept map, and an active-recall quiz.
+              Capture timestamped notes or paste a transcript above, then click <strong>Generate Study Pack</strong>, <strong>Quiz</strong>, or <strong>Flashcards</strong>.
             </div>
           </div>
         </div>

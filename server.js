@@ -1,10 +1,10 @@
 const path = require('node:path');
 const express = require('express');
 const { initDatabase, getTelemetryMetrics, deleteNote } = require('./src/db');
-const { runLocalStudyCoach } = require('./src/coach');
+const { runLocalStudyCoach, runGeminiStudyCoach } = require('./src/coach');
 
 const VALID_SESSION_STATUSES = new Set(['active', 'completed', 'abandoned']);
-const VALID_COACH_MODES = new Set(['summary', 'quiz', 'study_pack']);
+const VALID_COACH_MODES = new Set(['pack', 'study_pack', 'summary', 'quiz', 'flashcards', 'plan']);
 const VALID_URGE_OUTCOMES = new Set(['resisted', 'pivoted', 'yielded']);
 const TASK_TAG_MAP = new Map([
   ['study', 'Study'],
@@ -725,8 +725,8 @@ function createApp(options = {}) {
     return res.json({ deleted: true, id });
   });
 
-  // POST /api/coach (versioned v1 JSON contract with <120ms deterministic local fallback)
-  app.post('/api/coach', (req, res) => {
+  // POST /api/coach (Gemini AI Study Coach + <120ms deterministic local fallback)
+  app.post('/api/coach', async (req, res) => {
     const body = req.body || {};
     const mode = typeof body.mode === 'string' ? body.mode.trim() : 'study_pack';
     if (!VALID_COACH_MODES.has(mode)) {
@@ -734,14 +734,17 @@ function createApp(options = {}) {
         api_version: 'v1',
         error: {
           code: 'INVALID_MODE',
-          message: 'mode must be one of: summary, quiz, study_pack.'
+          message: 'mode must be one of: pack, study_pack, summary, quiz, flashcards, plan.'
         }
       });
     }
 
-    const videoId = typeof body.video_id === 'string' ? body.video_id.trim() : '';
-    let videoTitle = typeof body.video_title === 'string' ? body.video_title.trim().slice(0, 200) : '';
+    const videoId = typeof (body.videoId ?? body.video_id) === 'string' ? String(body.videoId ?? body.video_id).trim() : '';
+    let videoTitle = typeof (body.videoTitle ?? body.video_title) === 'string'
+      ? String(body.videoTitle ?? body.video_title).trim().slice(0, 200)
+      : '';
     const intention = typeof body.intention === 'string' ? body.intention.trim().slice(0, 280) : '';
+    const transcript = typeof body.transcript === 'string' ? body.transcript.trim().slice(0, 14000) : '';
 
     let notes = Array.isArray(body.notes) ? body.notes : null;
     if ((!notes || notes.length === 0) && videoId) {
@@ -761,21 +764,45 @@ function createApp(options = {}) {
         note_text: n.note_text.trim().slice(0, 4000)
       }));
 
-    if (validNotes.length === 0 && !intention && !videoTitle) {
+    if (validNotes.length === 0 && !transcript && !intention && !videoTitle) {
       return res.status(400).json({
         api_version: 'v1',
         error: {
           code: 'EMPTY_CONTEXT',
-          message: 'Provide notes, a video_id with saved notes, or an intention/video_title.'
+          message: 'Provide notes, transcript, a video_id with saved notes, or an intention/video_title.'
         }
       });
     }
 
-    const payload = runLocalStudyCoach({
+    const headerKey = typeof req.headers['x-gemini-api-key'] === 'string' ? req.headers['x-gemini-api-key'].trim() : '';
+    const envKey = typeof process.env.GEMINI_API_KEY === 'string' ? process.env.GEMINI_API_KEY.trim() : '';
+    const apiKey = headerKey || envKey;
+    const resolvedTitle = videoTitle || (videoId ? `Study Stream (${videoId})` : 'FocusTube Study Session');
+
+    if (!apiKey) {
+      const payload = runLocalStudyCoach({
+        mode,
+        video_id: videoId,
+        video_title: resolvedTitle,
+        notes: validNotes,
+        transcript,
+        intention
+      });
+      return res.json(payload);
+    }
+
+    const model = typeof process.env.GEMINI_MODEL === 'string' && process.env.GEMINI_MODEL.trim()
+      ? process.env.GEMINI_MODEL.trim()
+      : 'gemini-2.5-flash';
+
+    const payload = await runGeminiStudyCoach({
+      apiKey,
+      model,
       mode,
       video_id: videoId,
-      video_title: videoTitle || (videoId ? `Study Stream (${videoId})` : 'FocusTube Study Session'),
+      video_title: resolvedTitle,
       notes: validNotes,
+      transcript,
       intention
     });
 

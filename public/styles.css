@@ -83,10 +83,15 @@ code {
 }
 
 /* Top HUD Bar */
+:fullscreen,
+::backdrop {
+  background-color: var(--bg-void);
+}
+
 .hud-topbar {
   position: sticky;
   top: 0;
-  z-index: 40;
+  z-index: 60;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2510,4 +2515,127 @@ kbd {
   .study-pin-form {
     grid-template-columns: 1fr;
   }
+}
+
+/* Pass 3: AI Study Coach Transcript, BYOK Key Popover, Quiz Score & Flashcards */
+.coach-key-popover {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-void);
+  border: 1px solid var(--border-strong);
+}
+
+.coach-key-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.coach-key-row .hud-input {
+  flex: 1 1 240px;
+}
+
+.coach-transcript-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.coach-transcript-wrap {
+  margin-bottom: 14px;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-void);
+  border: 1px solid var(--border-hairline);
+}
+
+.coach-transcript-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+
+.coach-notice {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--amber-dim);
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  color: #fde68a;
+  font-size: 11px;
+}
+
+.quiz-head-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.quiz-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.flashcard-deck {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.flashcard-card {
+  width: 100%;
+  min-height: 130px;
+  padding: 18px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.flashcard-card:hover {
+  border-color: var(--accent-border);
+}
+
+.flashcard-card.is-flipped {
+  border-color: var(--accent);
+  background: rgba(94, 234, 212, 0.05);
+}
+
+.flashcard-side-label {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--accent);
+}
+
+.flashcard-body {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.flashcard-hint {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.flashcard-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }

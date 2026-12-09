@@ -480,3 +480,76 @@ test('YouTube Music search (/api/yt-search) validation and graceful unconfigured
     await srv.close();
   }
 });
+
+test('AI Study Coach (/api/coach) transcript-only input, flashcards mode, and Cloudflare Pages fallback', async () => {
+  const srv = await startTestServer();
+  const prevGeminiKey = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  try {
+    // 1. Transcript-only pack request (zero saved notes)
+    const sampleTranscript =
+      'Self-Attention: computes weighted values using Query, Key, and Value projections. ' +
+      'Positional Encoding injects sequence order into token embeddings. ' +
+      'Layer Normalization stabilizes activations across hidden dimensions.';
+
+    const t0 = performance.now();
+    const packRes = await fetch(`${srv.baseUrl}/api/coach`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'pack',
+        videoTitle: 'Transformer Architecture Overview',
+        transcript: sampleTranscript,
+        notes: []
+      })
+    });
+    const wallMs = performance.now() - t0;
+    assert.equal(packRes.status, 200);
+    const pack = await packRes.json();
+    assert.equal(pack.api_version, 'v1');
+    assert.equal(pack.fallback_used, true);
+    assert.equal(pack.ai_provider, 'offline');
+    assert.ok(wallMs < 120, `Expected <120ms fallback, got ${wallMs}ms`);
+    assert.ok(pack.summary.key_takeaways.length >= 3);
+    assert.ok(Array.isArray(pack.studyPlan) && pack.studyPlan.length >= 2);
+    assert.ok(Array.isArray(pack.quiz) && pack.quiz.length >= 3);
+    assert.ok(Array.isArray(pack.flashcards) && pack.flashcards.length >= 3);
+
+    // 2. Standalone flashcards mode
+    const fcRes = await fetch(`${srv.baseUrl}/api/coach`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'flashcards',
+        videoTitle: 'Attention Notes',
+        transcript: sampleTranscript
+      })
+    });
+    assert.equal(fcRes.status, 200);
+    const fc = await fcRes.json();
+    assert.ok(Array.isArray(fc.flashcards) && fc.flashcards.length >= 3);
+    assert.ok(fc.flashcards[0].front && fc.flashcards[0].back);
+
+    // 3. Direct Cloudflare Pages function test (ESM import) without GEMINI_API_KEY
+    const { onRequestPost } = await import('../functions/api/coach.js');
+    const pagesReq = new Request('https://doshe.pages.dev/api/coach', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'study_pack',
+        videoTitle: 'Pages Static Coach Check',
+        transcript: sampleTranscript
+      })
+    });
+    const pagesRes = await onRequestPost({ request: pagesReq, env: {} });
+    assert.equal(pagesRes.status, 200);
+    const pagesData = await pagesRes.json();
+    assert.equal(pagesData.api_version, 'v1');
+    assert.equal(pagesData.fallback_used, true);
+    assert.ok(pagesData.flashcards.length >= 3);
+    assert.ok(pagesData.quiz.length >= 3);
+  } finally {
+    if (prevGeminiKey !== undefined) process.env.GEMINI_API_KEY = prevGeminiKey;
+    await srv.close();
+  }
+});

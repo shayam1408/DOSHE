@@ -68,7 +68,15 @@
     // Study Deck state
     studyBlobUrl: '',
     studyActiveSource: null,
-    pinnedSites: []
+    pinnedSites: [],
+
+    // AI Study Coach interactive state
+    coachRunning: false,
+    coachQuizAnswered: {},
+    coachQuizTotal: 0,
+    coachFlashcards: [],
+    coachFlashcardIdx: 0,
+    coachFlashcardFlipped: false
   };
 
   // --- Web Audio API Procedural Soundscapes & Binaural Engine (Zero External MP3s) ---
@@ -881,14 +889,28 @@
 
     function runOfflineCoach(body) {
       const start = performance.now();
-      const mode = ['summary', 'quiz', 'study_pack'].includes(body.mode) ? body.mode : 'study_pack';
-      const title = String(body.video_title || (body.video_id ? `Study Stream (${body.video_id})` : 'Study Session')).trim();
-      const rawNotes = Array.isArray(body.notes) ? body.notes : [];
-      const concepts = rawNotes.slice(0, 8).map((n, idx) => {
+      const rawMode = String(body.mode || 'study_pack').trim();
+      const mode = rawMode === 'pack' ? 'study_pack' : (['summary', 'quiz', 'flashcards', 'plan', 'study_pack'].includes(rawMode) ? rawMode : 'study_pack');
+      const title = String(body.videoTitle || body.video_title || (body.videoId || body.video_id ? `Study Stream (${body.videoId || body.video_id})` : 'Study Session')).trim();
+      const rawNotes = Array.isArray(body.notes) ? body.notes.filter((n) => n && String(n.note_text || '').trim()) : [];
+      const transcript = String(body.transcript || '').trim();
+      const intention = String(body.intention || '').trim();
+
+      const combinedInputs = [...rawNotes];
+      if (combinedInputs.length < 4 && transcript) {
+        transcript
+          .split(/\r?\n+|(?<=[.!?])\s+(?=[A-Z0-9])/)
+          .map((s) => s.trim())
+          .filter((s) => s.length >= 12)
+          .slice(0, 12)
+          .forEach((line, idx) => combinedInputs.push({ timestamp_sec: idx * 30, note_text: line }));
+      }
+
+      const concepts = combinedInputs.slice(0, 12).map((n, idx) => {
         const sec = Math.max(0, Math.floor(Number(n.timestamp_sec) || 0));
         const clean = String(n.note_text || '').replace(/[`*_#>-]/g, ' ').replace(/\s+/g, ' ').trim();
-        const def = clean.match(/^([^:=->]{2,40})\s*(?::|->|=)\s+(.{4,})$/);
-        const term = def ? def[1].trim() : (clean.split(/\s+/)[0] || `Concept ${idx + 1}`);
+        const def = clean.match(/^([^:=->]{2,42})\s*(?::|->|=|\s-\s)\s+(.{6,})$/);
+        const term = def ? def[1].trim() : (clean.split(/\s+/).find((w) => w.length >= 4) || `Concept ${idx + 1}`);
         const context = def ? def[2].trim() : clean;
         return {
           term,
@@ -898,37 +920,62 @@
         };
       });
 
-      const includeSummary = mode === 'summary' || mode === 'study_pack';
+      if (!concepts.length) {
+        concepts.push({
+          term: 'Core Objective',
+          context: intention ? `Primary study focus: ${intention}` : `Structured study review for ${title}`,
+          timestamp_sec: 0,
+          timestamp_label: '00:00'
+        });
+      }
+
+      const includeSummary = mode === 'summary' || mode === 'plan' || mode === 'study_pack';
       const includeQuiz = mode === 'quiz' || mode === 'study_pack';
+      const includeFlashcards = mode === 'flashcards' || mode === 'study_pack';
+
+      const takeaways = concepts.slice(0, 5).map((c) => `[${c.timestamp_label}] ${c.term}: ${c.context.slice(0, 130)}`);
+      const studyPlan = [
+        `Recall and explain "${concepts[0].term}" aloud in 2 sentences without checking notes.`,
+        concepts.length > 1
+          ? `Trace how "${concepts[0].term}" connects to "${concepts[concepts.length - 1].term}" in your own words.`
+          : 'Add 2+ concrete timestamped examples from the lecture to widen recall coverage.',
+        'Score 100% on the Active Recall Quiz and flip through all Flashcards below.'
+      ];
 
       const summary = includeSummary
         ? {
-            headline: title,
-            executive_brief: concepts.length
-              ? `Synthesized ${concepts.length} timestamped concept${concepts.length === 1 ? '' : 's'} from "${title}". Review active-recall checkpoints before closing the session.`
-              : `No timestamped notes captured yet for "${title}". Anchor key ideas as you watch to synthesize study briefs.`,
-            key_takeaways: concepts.length
-              ? concepts.slice(0, 5).map((c) => `[${c.timestamp_label}] ${c.term}: ${c.context.slice(0, 140)}`)
-              : ['Capture at least one timestamped note to unlock synthesized takeaways.'],
+            headline: `${title} — Offline Synthesis`,
+            executive_brief:
+              `Synthesized ${concepts.length} concept${concepts.length === 1 ? '' : 's'} from "${title}"` +
+              (transcript ? ' using your transcript/context' : '') +
+              '. Review takeaways, trace concepts, and test yourself with active recall.',
+            key_takeaways: takeaways,
+            takeaways,
             concept_map: concepts,
-            action_items: concepts.length
-              ? [
-                  `Revisit ${concepts[0].term} (@ ${concepts[0].timestamp_label}) and explain it aloud without notes.`,
-                  'Complete the Active Recall Quiz below and export your Markdown vault.'
-                ]
-              : ['Start playback clock and capture your first timestamped note.']
+            conceptMap: concepts,
+            action_items: studyPlan,
+            studyPlan
           }
         : null;
 
-      const quiz = includeQuiz && concepts.length
+      const fallbackPool = [
+        'Deferred for later review without active verification',
+        'Unrelated styling detail outside the lecture objective',
+        'Passive consumption without conceptual synthesis'
+      ];
+
+      const quiz = includeQuiz
         ? concepts.slice(0, 5).map((c, idx) => {
-            const distractors = [
-              'An unrelated UI layout preference with no runtime impact',
-              'A deprecated browser cookie attribute ignored in strict mode',
-              'A purely visual color token with zero behavioral effect'
-            ];
-            const options = [c.context.slice(0, 120), ...distractors];
-            const ansIdx = idx % 4;
+            const siblingDistractors = concepts
+              .filter((_, j) => j !== idx)
+              .map((o) => o.context.slice(0, 115));
+            const correct = c.context.slice(0, 115);
+            const options = [correct];
+            for (const candidate of [...siblingDistractors, ...fallbackPool]) {
+              if (options.length >= 4) break;
+              if (candidate && !options.includes(candidate)) options.push(candidate);
+            }
+            const ansIdx = idx % options.length;
             if (ansIdx !== 0) {
               const tmp = options[0];
               options[0] = options[ansIdx];
@@ -938,20 +985,35 @@
               id: `q-${idx + 1}`,
               timestamp_sec: c.timestamp_sec,
               timestamp_label: c.timestamp_label,
-              prompt: `In "${title}", what best captures "${c.term}" (@ ${c.timestamp_label})?`,
+              question: `In "${title}", what best captures "${c.term}"?`,
+              prompt: `In "${title}", what best captures "${c.term}"?`,
               options,
+              correctIndex: ansIdx,
               answer_index: ansIdx,
-              explanation: `Grounded in your @ ${c.timestamp_label} note: ${c.context}`
+              explanation: `Grounded at @ ${c.timestamp_label}: ${c.context}`
             };
           })
+        : [];
+
+      const flashcards = includeFlashcards
+        ? concepts.slice(0, 6).map((c, idx) => ({
+            id: `fc-${idx + 1}`,
+            front: `Explain "${c.term}" in the context of ${title}`,
+            back: `${c.context}${c.timestamp_sec > 0 ? ` (@ ${c.timestamp_label})` : ''}`
+          }))
         : [];
 
       return {
         api_version: 'v1',
         engine: 'doshe-client-offline-v1',
+        ai_provider: 'offline',
+        fallback_used: true,
         latency_ms: Math.max(1, Math.round(performance.now() - start)),
+        mode,
         summary,
-        quiz
+        studyPlan: includeSummary ? studyPlan : [],
+        quiz,
+        flashcards
       };
     }
 
@@ -1993,36 +2055,278 @@
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  async function runCoach(mode = 'study_pack') {
-    const output = $('coach-output');
-    if (!state.videoId && state.notesForVideo.length === 0) {
-      showToast('Load a stream or add study notes first.');
-      return;
-    }
+  const GEMINI_KEY_STORAGE = 'doshe_v1_gemini_key';
 
-    output.innerHTML = `<div class="coach-empty mono">Running DOSHE Local Study Coach (${escapeHtml(mode)})...</div>`;
+  function getStoredGeminiKey() {
     try {
-      const payload = await api('/api/coach', {
+      return String(window.localStorage?.getItem(GEMINI_KEY_STORAGE) || '').trim();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function setStoredGeminiKey(val) {
+    const clean = String(val || '').trim();
+    try {
+      if (clean) window.localStorage?.setItem(GEMINI_KEY_STORAGE, clean);
+      else window.localStorage?.removeItem(GEMINI_KEY_STORAGE);
+    } catch (_) {
+      // ignore
+    }
+    syncCoachModeBadge(clean ? 'key_ready' : 'offline');
+  }
+
+  function syncCoachModeBadge(providerState = 'offline') {
+    const pill = $('coach-mode-pill');
+    const keyBtn = $('coach-key-btn');
+    const hasKey = Boolean(getStoredGeminiKey());
+    if (keyBtn) {
+      keyBtn.textContent = hasKey ? 'API Key (Saved)' : 'API Key';
+      keyBtn.classList.toggle('is-active', hasKey);
+    }
+    if (!pill) return;
+    const isLive = providerState === 'gemini' || (providerState === 'key_ready' && hasKey);
+    pill.textContent = isLive ? 'LIVE AI' : 'OFFLINE MODE';
+    pill.classList.toggle('accent', isLive);
+  }
+
+  async function callBrowserGeminiCoach(apiKey, body) {
+    const start = performance.now();
+    const rawMode = String(body.mode || 'study_pack').trim();
+    const mode = rawMode === 'pack' ? 'study_pack' : rawMode;
+    const videoTitle = body.videoTitle || 'Study Session';
+    const notesText = (body.notes || [])
+      .slice(0, 40)
+      .map((n) => `[${formatSec(n.timestamp_sec)}] ${String(n.note_text || '').trim()}`)
+      .join('\n');
+    const promptParts = [
+      'You are the DOSHE AI Study Coach. Generate a high-precision, grounded study pack.',
+      `Video Title: ${videoTitle}`,
+      body.intention ? `User Intention: ${body.intention}` : '',
+      notesText ? `Timestamped Notes:\n${notesText}` : '',
+      body.transcript ? `Transcript / Syllabus Context:\n${String(body.transcript).slice(0, 12000)}` : '',
+      `Requested Mode: ${mode}. Include 3-5 takeaways, 3-4 concrete studyPlan steps, 4-5 specific non-boilerplate MCQs (4 options, correctIndex 0..3), and 4-6 active-recall flashcards.`
+    ].filter(Boolean);
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 18000);
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const res = await fetch(endpoint, {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
-          mode,
-          video_id: state.videoId,
-          video_title: state.videoTitle,
-          notes: state.notesForVideo.map((n) => ({
-            timestamp_sec: n.timestamp_sec,
-            note_text: n.note_text
-          })),
-          intention: state.currentSession?.intention || ''
+          contents: [{ role: 'user', parts: [{ text: promptParts.join('\n\n') }] }],
+          generationConfig: {
+            temperature: 0.3,
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: 'OBJECT',
+              properties: {
+                summary: { type: 'STRING' },
+                takeaways: { type: 'ARRAY', items: { type: 'STRING' } },
+                conceptMap: {
+                  type: 'ARRAY',
+                  items: {
+                    type: 'OBJECT',
+                    properties: { term: { type: 'STRING' }, context: { type: 'STRING' }, timestampLabel: { type: 'STRING' } },
+                    required: ['term', 'context']
+                  }
+                },
+                studyPlan: { type: 'ARRAY', items: { type: 'STRING' } },
+                quiz: {
+                  type: 'ARRAY',
+                  items: {
+                    type: 'OBJECT',
+                    properties: {
+                      question: { type: 'STRING' },
+                      options: { type: 'ARRAY', items: { type: 'STRING' } },
+                      correctIndex: { type: 'INTEGER' },
+                      explanation: { type: 'STRING' }
+                    },
+                    required: ['question', 'options', 'correctIndex', 'explanation']
+                  }
+                },
+                flashcards: {
+                  type: 'ARRAY',
+                  items: {
+                    type: 'OBJECT',
+                    properties: { front: { type: 'STRING' }, back: { type: 'STRING' } },
+                    required: ['front', 'back']
+                  }
+                }
+              },
+              required: ['summary', 'takeaways', 'conceptMap', 'studyPlan', 'quiz', 'flashcards']
+            }
+          }
         })
       });
 
-      $('coach-meta-badge').textContent = `${payload.api_version.toUpperCase()} · ${payload.latency_ms}ms · ${payload.engine}`;
+      if (!res.ok) {
+        const notice = res.status === 429
+          ? 'Gemini rate limit (429) reached — switched to Offline Coach.'
+          : (res.status === 400 || res.status === 401 || res.status === 403)
+            ? 'Gemini API key invalid or unauthorized — using Offline Coach.'
+            : `Gemini API error (${res.status}) — using Offline Coach.`;
+        return { ...localApiStore.request('/api/coach', { method: 'POST', body: JSON.stringify(body) }), notice };
+      }
+
+      const rawJson = await res.json();
+      const parsed = JSON.parse(rawJson?.candidates?.[0]?.content?.parts?.[0]?.text || '{}');
+      const takeaways = Array.isArray(parsed.takeaways) ? parsed.takeaways.slice(0, 6).map(String) : [];
+      const studyPlan = Array.isArray(parsed.studyPlan) ? parsed.studyPlan.slice(0, 5).map(String) : [];
+      const conceptMap = Array.isArray(parsed.conceptMap)
+        ? parsed.conceptMap.slice(0, 8).map((c) => ({
+            term: String(c?.term || 'Concept'),
+            context: String(c?.context || ''),
+            timestamp_label: String(c?.timestampLabel || '00:00'),
+            timestamp_sec: 0
+          }))
+        : [];
+      const quiz = Array.isArray(parsed.quiz)
+        ? parsed.quiz
+            .filter((q) => q && q.question && Array.isArray(q.options) && q.options.length >= 2)
+            .slice(0, 5)
+            .map((q, idx) => {
+              const opts = q.options.slice(0, 4).map(String);
+              while (opts.length < 4) opts.push('None of the above');
+              const cIdx = Math.max(0, Math.min(3, Number.parseInt(q.correctIndex, 10) || 0));
+              return {
+                id: `gq-${idx + 1}`,
+                question: String(q.question),
+                prompt: String(q.question),
+                options: opts,
+                correctIndex: cIdx,
+                answer_index: cIdx,
+                explanation: String(q.explanation || 'Review the concept brief above.'),
+                timestamp_sec: 0,
+                timestamp_label: 'AI'
+              };
+            })
+        : [];
+      const flashcards = Array.isArray(parsed.flashcards)
+        ? parsed.flashcards
+            .filter((f) => f && f.front && f.back)
+            .slice(0, 6)
+            .map((f, idx) => ({ id: `gfc-${idx + 1}`, front: String(f.front), back: String(f.back) }))
+        : [];
+
+      const summaryObj = {
+        headline: `${videoTitle} — Gemini Synthesis`,
+        executive_brief: String(parsed.summary || ''),
+        key_takeaways: takeaways,
+        takeaways,
+        concept_map: conceptMap,
+        conceptMap,
+        action_items: studyPlan,
+        studyPlan
+      };
+
+      return {
+        api_version: 'v1',
+        engine: 'gemini-2.5-flash',
+        ai_provider: 'gemini',
+        fallback_used: false,
+        latency_ms: Math.max(1, Math.round(performance.now() - start)),
+        mode,
+        summary: mode === 'summary' || mode === 'plan' || mode === 'study_pack' ? summaryObj : null,
+        studyPlan: mode === 'summary' || mode === 'plan' || mode === 'study_pack' ? studyPlan : [],
+        quiz: mode === 'quiz' || mode === 'study_pack' ? quiz : [],
+        flashcards: mode === 'flashcards' || mode === 'study_pack' ? flashcards : []
+      };
+    } catch (_) {
+      return {
+        ...localApiStore.request('/api/coach', { method: 'POST', body: JSON.stringify(body) }),
+        notice: 'Gemini unreachable right now — switched to Offline Coach.'
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function setCoachButtonsBusy(busy) {
+    state.coachRunning = busy;
+    document.querySelectorAll('[data-coach-mode]').forEach((btn) => {
+      btn.disabled = busy;
+    });
+  }
+
+  function updateQuizScoreUI() {
+    const scoreEl = $('quiz-score-badge');
+    if (!scoreEl) return;
+    const vals = Object.values(state.coachQuizAnswered);
+    const correct = vals.filter(Boolean).length;
+    scoreEl.textContent = `Score: ${correct} / ${state.coachQuizTotal}`;
+  }
+
+  function renderFlashcardView() {
+    const cardBtn = $('fc-card');
+    const counterEl = $('fc-counter');
+    if (!cardBtn || !state.coachFlashcards.length) return;
+    const idx = Math.max(0, Math.min(state.coachFlashcards.length - 1, state.coachFlashcardIdx));
+    state.coachFlashcardIdx = idx;
+    const item = state.coachFlashcards[idx];
+    const sideLabel = $('fc-side-label');
+    const bodyEl = $('fc-body');
+    const flipped = Boolean(state.coachFlashcardFlipped);
+
+    cardBtn.classList.toggle('is-flipped', flipped);
+    if (sideLabel) sideLabel.textContent = flipped ? 'BACK // ANSWER' : 'FRONT // QUESTION';
+    if (bodyEl) bodyEl.textContent = flipped ? item.back : item.front;
+    if (counterEl) counterEl.textContent = `${idx + 1} / ${state.coachFlashcards.length}`;
+  }
+
+  async function runCoach(mode = 'study_pack') {
+    if (state.coachRunning) return;
+    const output = $('coach-output');
+    const transcript = $('coach-transcript-input')?.value.trim() || '';
+    if (!state.videoId && state.notesForVideo.length === 0 && !transcript) {
+      showToast('Load a stream, add notes, or paste transcript context first.');
+      return;
+    }
+
+    setCoachButtonsBusy(true);
+    output.innerHTML = `<div class="coach-empty mono">Synthesizing with AI...</div>`;
+
+    const requestBody = {
+      mode,
+      videoId: state.videoId,
+      videoTitle: state.videoTitle,
+      video_id: state.videoId,
+      video_title: state.videoTitle,
+      notes: state.notesForVideo.map((n) => ({
+        timestamp_sec: n.timestamp_sec,
+        note_text: n.note_text
+      })),
+      transcript,
+      intention: state.currentSession?.intention || ''
+    };
+
+    try {
+      const userKey = getStoredGeminiKey();
+      let payload;
+      if (state.staticApiMode && userKey) {
+        payload = await callBrowserGeminiCoach(userKey, requestBody);
+      } else {
+        payload = await api('/api/coach', {
+          method: 'POST',
+          headers: userKey ? { 'x-gemini-api-key': userKey } : {},
+          body: JSON.stringify(requestBody)
+        });
+      }
+
+      const provider = payload.ai_provider === 'gemini' ? 'gemini' : 'offline';
+      syncCoachModeBadge(provider);
+      $('coach-meta-badge').textContent = `${(payload.api_version || 'v1').toUpperCase()} · ${payload.latency_ms}ms · ${payload.engine}`;
       renderCoachOutput(payload);
     } catch (err) {
       output.innerHTML = `<div class="coach-empty hint-text">${escapeHtml(err.message)}</div>`;
+    } finally {
+      setCoachButtonsBusy(false);
     }
   }
 
@@ -2031,21 +2335,20 @@
 
     if (data.summary) {
       const s = data.summary;
-      const takeawaysHtml = (s.key_takeaways || [])
-        .map((t) => `<li>${escapeHtml(t)}</li>`)
-        .join('');
-      const conceptHtml = (s.concept_map || [])
+      const takeaways = s.key_takeaways || s.takeaways || [];
+      const takeawaysHtml = takeaways.map((t) => `<li>${escapeHtml(t)}</li>`).join('');
+      const conceptMap = s.concept_map || s.conceptMap || [];
+      const conceptHtml = conceptMap
         .map(
           (c) => `
           <div class="concept-row">
-            <button type="button" class="ts-jump-btn" data-seek-sec="${c.timestamp_sec}">${escapeHtml(c.timestamp_label)}</button>
+            <button type="button" class="ts-jump-btn" data-seek-sec="${Number(c.timestamp_sec) || 0}">${escapeHtml(c.timestamp_label || '00:00')}</button>
             <div><strong>${escapeHtml(c.term)}</strong> — ${escapeHtml(c.context)}</div>
           </div>`
         )
         .join('');
-      const actionsHtml = (s.action_items || [])
-        .map((a) => `<li>${escapeHtml(a)}</li>`)
-        .join('');
+      const planItems = s.action_items || s.studyPlan || data.studyPlan || [];
+      const actionsHtml = planItems.map((a) => `<li>${escapeHtml(a)}</li>`).join('');
 
       blocks.push(`
         <div class="coach-block">
@@ -2056,18 +2359,23 @@
           <ul class="coach-list">${takeawaysHtml}</ul>
         </div>
         <div class="coach-block">
-          <h3>// TIMESTAMP CONCEPT MAP</h3>
+          <h3>// CONCEPT MAP</h3>
           <div class="concept-chip-list">${conceptHtml}</div>
-          <h3 style="margin-top:14px;">// NEXT ACTIONS</h3>
+          <h3 style="margin-top:14px;">// STUDY PLAN</h3>
           <ul class="coach-list">${actionsHtml}</ul>
         </div>
       `);
     }
 
     if (data.quiz && data.quiz.length > 0) {
+      state.coachQuizAnswered = {};
+      state.coachQuizTotal = data.quiz.length;
+
       const quizHtml = data.quiz
         .map((q) => {
-          const opts = q.options
+          const answerIdx = Number.isInteger(q.correctIndex) ? q.correctIndex : Number(q.answer_index) || 0;
+          const promptText = q.question || q.prompt || '';
+          const opts = (q.options || [])
             .map(
               (opt, idx) => `
               <button
@@ -2075,15 +2383,15 @@
                 class="quiz-opt-btn"
                 data-quiz-id="${escapeHtml(q.id)}"
                 data-opt-idx="${idx}"
-                data-answer-idx="${q.answer_index}"
+                data-answer-idx="${answerIdx}"
               >${escapeHtml(opt)}</button>`
             )
             .join('');
           return `
             <div class="quiz-card" id="quiz-card-${escapeHtml(q.id)}">
               <div class="quiz-prompt">
-                <button type="button" class="ts-jump-btn" data-seek-sec="${q.timestamp_sec}">${escapeHtml(q.timestamp_label)}</button>
-                ${escapeHtml(q.prompt)}
+                <button type="button" class="ts-jump-btn" data-seek-sec="${Number(q.timestamp_sec) || 0}">${escapeHtml(q.timestamp_label || 'Q')}</button>
+                ${escapeHtml(promptText)}
               </div>
               <div class="quiz-options">${opts}</div>
               <div class="quiz-explanation is-hidden" id="quiz-exp-${escapeHtml(q.id)}">${escapeHtml(q.explanation)}</div>
@@ -2094,13 +2402,51 @@
 
       blocks.push(`
         <div class="coach-block">
-          <h3>// ACTIVE RECALL QUIZ</h3>
+          <div class="quiz-head-bar">
+            <h3 style="margin:0;">// ACTIVE RECALL QUIZ</h3>
+            <div class="quiz-head-actions">
+              <span class="mono-pill accent" id="quiz-score-badge">Score: 0 / ${data.quiz.length}</span>
+              <button type="button" class="btn-ghost btn-sm" id="quiz-reset-btn">Reset Quiz</button>
+            </div>
+          </div>
           ${quizHtml}
         </div>
       `);
     }
 
-    $('coach-output').innerHTML = `<div class="coach-grid">${blocks.join('')}</div>`;
+    if (data.flashcards && data.flashcards.length > 0) {
+      state.coachFlashcards = data.flashcards;
+      state.coachFlashcardIdx = 0;
+      state.coachFlashcardFlipped = false;
+      const first = data.flashcards[0];
+
+      blocks.push(`
+        <div class="coach-block">
+          <div class="quiz-head-bar">
+            <h3 style="margin:0;">// ACTIVE RECALL FLASHCARDS</h3>
+            <span class="mono-pill" id="fc-counter">1 / ${data.flashcards.length}</span>
+          </div>
+          <div class="flashcard-deck">
+            <button type="button" class="flashcard-card" id="fc-card">
+              <span class="flashcard-side-label mono" id="fc-side-label">FRONT // QUESTION</span>
+              <div class="flashcard-body" id="fc-body">${escapeHtml(first.front)}</div>
+              <span class="flashcard-hint mono">Click card to flip Front &harr; Back</span>
+            </button>
+            <div class="flashcard-controls">
+              <button type="button" class="btn-ghost btn-sm" id="fc-prev-btn">&larr; Prev</button>
+              <button type="button" class="btn-ghost btn-sm" id="fc-flip-btn">Flip Card</button>
+              <button type="button" class="btn-primary btn-sm" id="fc-next-btn">Next &rarr;</button>
+            </div>
+          </div>
+        </div>
+      `);
+    }
+
+    const noticeHtml = data.notice
+      ? `<div class="coach-notice mono">${escapeHtml(data.notice)}</div>`
+      : '';
+
+    $('coach-output').innerHTML = `${noticeHtml}<div class="coach-grid">${blocks.join('')}</div>`;
   }
 
   // --- View 3: Telemetry & Session History ---
@@ -3086,16 +3432,74 @@
       downloadMarkdownFile(`doshe-${state.videoId}.md`, md);
     });
 
-    // AI Study Coach
+    // AI Study Coach: Mode buttons, BYOK Key Popover & Transcript Box
     document.querySelectorAll('[data-coach-mode]').forEach((btn) => {
       btn.addEventListener('click', () => runCoach(btn.dataset.coachMode));
     });
+    $('coach-key-btn')?.addEventListener('click', () => {
+      const pop = $('coach-key-popover');
+      if (!pop) return;
+      const open = pop.classList.contains('is-hidden');
+      pop.classList.toggle('is-hidden', !open);
+      if (open && $('coach-key-input')) {
+        $('coach-key-input').value = getStoredGeminiKey();
+        $('coach-key-input').focus();
+      }
+    });
+    $('coach-key-close-btn')?.addEventListener('click', () => {
+      $('coach-key-popover')?.classList.add('is-hidden');
+    });
+    $('coach-key-save-btn')?.addEventListener('click', () => {
+      const val = $('coach-key-input')?.value.trim() || '';
+      if (!val) {
+        showToast('Enter a Gemini API key or click Clear.');
+        return;
+      }
+      setStoredGeminiKey(val);
+      $('coach-key-popover')?.classList.add('is-hidden');
+      showToast('Gemini API key saved locally (excluded from backups).');
+    });
+    $('coach-key-clear-btn')?.addEventListener('click', () => {
+      setStoredGeminiKey('');
+      if ($('coach-key-input')) $('coach-key-input').value = '';
+      showToast('Cleared local Gemini API key.');
+    });
+    $('coach-transcript-toggle')?.addEventListener('click', () => {
+      const wrap = $('coach-transcript-wrap');
+      if (!wrap) return;
+      const opening = wrap.classList.contains('is-hidden');
+      wrap.classList.toggle('is-hidden', !opening);
+      if (opening) $('coach-transcript-input')?.focus();
+    });
+    $('coach-transcript-input')?.addEventListener('input', () => {
+      const len = $('coach-transcript-input').value.trim().length;
+      if ($('coach-transcript-count')) {
+        $('coach-transcript-count').textContent = len > 0 ? `${len} chars attached` : '';
+      }
+    });
+    $('coach-transcript-clear-btn')?.addEventListener('click', () => {
+      if ($('coach-transcript-input')) $('coach-transcript-input').value = '';
+      if ($('coach-transcript-count')) $('coach-transcript-count').textContent = '';
+    });
 
-    // Delegated click handlers (timestamp jump, quiz answer, open stream)
+    // Delegated click handlers (timestamp jump, interactive quiz, flashcards, open stream)
     document.addEventListener('click', (e) => {
       const seekBtn = e.target.closest('[data-seek-sec]');
       if (seekBtn) {
         seekStreamTo(Number(seekBtn.dataset.seekSec));
+        return;
+      }
+
+      if (e.target.closest('#quiz-reset-btn')) {
+        state.coachQuizAnswered = {};
+        document.querySelectorAll('#coach-output .quiz-card').forEach((card) => {
+          card.querySelectorAll('.quiz-opt-btn').forEach((b) => {
+            b.disabled = false;
+            b.classList.remove('is-correct', 'is-wrong');
+          });
+          card.querySelector('.quiz-explanation')?.classList.add('is-hidden');
+        });
+        updateQuizScoreUI();
         return;
       }
 
@@ -3111,8 +3515,28 @@
           if (idx === answer) b.classList.add('is-correct');
           else if (idx === picked) b.classList.add('is-wrong');
         });
+        state.coachQuizAnswered[qId] = picked === answer;
+        updateQuizScoreUI();
         const exp = $(`quiz-exp-${qId}`);
         if (exp) exp.classList.remove('is-hidden');
+        return;
+      }
+
+      if (e.target.closest('#fc-card') || e.target.closest('#fc-flip-btn')) {
+        state.coachFlashcardFlipped = !state.coachFlashcardFlipped;
+        renderFlashcardView();
+        return;
+      }
+      if (e.target.closest('#fc-prev-btn') && state.coachFlashcards.length) {
+        state.coachFlashcardIdx = (state.coachFlashcardIdx - 1 + state.coachFlashcards.length) % state.coachFlashcards.length;
+        state.coachFlashcardFlipped = false;
+        renderFlashcardView();
+        return;
+      }
+      if (e.target.closest('#fc-next-btn') && state.coachFlashcards.length) {
+        state.coachFlashcardIdx = (state.coachFlashcardIdx + 1) % state.coachFlashcards.length;
+        state.coachFlashcardFlipped = false;
+        renderFlashcardView();
         return;
       }
 
@@ -3750,7 +4174,7 @@
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     setBackupStatus(`Exported backup (${snapshotData.tasks.length} tasks, ${snapshotData.sessions.length} sessions, ${snapshotData.notes.length} notes).`, false);
     showToast('Backup exported (.json).');
   }
@@ -3943,6 +4367,7 @@
     }
     bindEvents();
     bindPass2Events();
+    syncCoachModeBadge(getStoredGeminiKey() ? 'key_ready' : 'offline');
     audioEngine.setVolumePct(state.audioVolumePct, false);
     if (savedPrefs && typeof savedPrefs.canvasTheme === 'string' && savedPrefs.canvasTheme !== 'off') {
       ambientCanvas.setTheme(savedPrefs.canvasTheme);
