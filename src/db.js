@@ -43,6 +43,11 @@ function initDatabase(dbPath = process.env.DOSHE_DB_PATH || DEFAULT_DB_PATH) {
       completed_sprints INTEGER NOT NULL DEFAULT 0 CHECK (completed_sprints >= 0),
       is_top3 INTEGER NOT NULL DEFAULT 0 CHECK (is_top3 IN (0, 1)),
       status TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo', 'done')),
+      is_daily INTEGER NOT NULL DEFAULT 0 CHECK (is_daily IN (0, 1)),
+      streak INTEGER NOT NULL DEFAULT 0,
+      last_completed_date TEXT DEFAULT NULL,
+      due_date TEXT DEFAULT NULL,
+      subtasks_json TEXT NOT NULL DEFAULT '[]',
       created_at TEXT NOT NULL
     );
 
@@ -95,6 +100,23 @@ function initDatabase(dbPath = process.env.DOSHE_DB_PATH || DEFAULT_DB_PATH) {
   }
   if (!sessionCols.has('task_id')) {
     db.exec('ALTER TABLE sessions ADD COLUMN task_id INTEGER DEFAULT NULL');
+  }
+
+  const taskCols = new Set(db.prepare('PRAGMA table_info(tasks)').all().map((c) => c.name));
+  if (!taskCols.has('is_daily')) {
+    db.exec('ALTER TABLE tasks ADD COLUMN is_daily INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!taskCols.has('streak')) {
+    db.exec('ALTER TABLE tasks ADD COLUMN streak INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!taskCols.has('last_completed_date')) {
+    db.exec('ALTER TABLE tasks ADD COLUMN last_completed_date TEXT DEFAULT NULL');
+  }
+  if (!taskCols.has('due_date')) {
+    db.exec('ALTER TABLE tasks ADD COLUMN due_date TEXT DEFAULT NULL');
+  }
+  if (!taskCols.has('subtasks_json')) {
+    db.exec("ALTER TABLE tasks ADD COLUMN subtasks_json TEXT NOT NULL DEFAULT '[]'");
   }
 
   return db;

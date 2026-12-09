@@ -57,11 +57,83 @@ function formatSessionRow(row) {
   };
 }
 
+function getLocalDateKey(d = new Date()) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function getYesterdayDateKey(todayKey) {
+  const [y, m, d] = todayKey.split('-').map(Number);
+  const dt = new Date(y, m - 1, d - 1);
+  return getLocalDateKey(dt);
+}
+
+function sanitizeSubtasks(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((st) => st && typeof st.title === 'string' && st.title.trim())
+    .slice(0, 30)
+    .map((st, idx) => ({
+      id: typeof st.id === 'string' && st.id.trim() ? st.id.trim().slice(0, 48) : `st_${Date.now()}_${idx}`,
+      title: st.title.trim().slice(0, 140),
+      done: Boolean(st.done)
+    }));
+}
+
+function normalizeTaskPriority(raw) {
+  const val = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (!val) return 'medium';
+  if (val === 'med') return 'medium';
+  return VALID_TASK_PRIORITIES.has(val) ? val : null;
+}
+
+function parseDueDate(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const str = String(raw).trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(str) ? str : undefined;
+}
+
+function rolloverDailyTasksInDb(db) {
+  const today = getLocalDateKey();
+  const yesterday = getYesterdayDateKey(today);
+  const dailyRows = db.prepare('SELECT id, status, streak, last_completed_date FROM tasks WHERE is_daily = 1').all();
+  for (const row of dailyRows) {
+    if (row.last_completed_date && row.last_completed_date < today) {
+      const keepStreak = row.last_completed_date === yesterday ? Number(row.streak) || 0 : 0;
+      db.prepare("UPDATE tasks SET status = 'todo', streak = ? WHERE id = ?").run(keepStreak, row.id);
+    }
+  }
+}
+
 function formatTaskRow(row) {
   if (!row) return null;
+  let subtasks = [];
+  try {
+    const parsed = JSON.parse(row.subtasks_json || '[]');
+    if (Array.isArray(parsed)) subtasks = parsed;
+  } catch (_) {
+    subtasks = [];
+  }
   return {
-    ...row,
-    is_top3: Boolean(row.is_top3)
+    id: row.id,
+    title: row.title,
+    tag: row.tag,
+    priority: row.priority || 'medium',
+    est_sprints: row.est_sprints,
+    completed_sprints: row.completed_sprints,
+    is_top3: Boolean(row.is_top3),
+    status: row.status,
+    isDaily: Boolean(row.is_daily),
+    is_daily: Boolean(row.is_daily),
+    streak: Number(row.streak) || 0,
+    lastCompletedDate: row.last_completed_date || null,
+    last_completed_date: row.last_completed_date || null,
+    dueDate: row.due_date || null,
+    due_date: row.due_date || null,
+    subtasks,
+    created_at: row.created_at
   };
 }
 
@@ -547,14 +619,16 @@ function createApp(options = {}) {
 
   // GET /api/tasks
   app.get('/api/tasks', (req, res) => {
+    rolloverDailyTasksInDb(db);
+
     const statusFilter = typeof req.query.status === 'string' ? req.query.status.trim() : '';
     const tagFilter = typeof req.query.tag === 'string' ? req.query.tag.trim() : '';
 
     if (statusFilter && !VALID_TASK_STATUSES.has(statusFilter)) {
       return res.status(400).json({ error: 'Invalid task status filter (todo or done).' });
     }
-    if (tagFilter && !VALID_TASK_TAGS.has(tagFilter)) {
-      return res.status(400).json({ error: 'Invalid task tag filter (Study, Build, or Personal).' });
+    if (tagFilter && tagFilter !== 'Daily' && !VALID_TASK_TAGS.has(tagFilter)) {
+      return res.status(400).json({ error: 'Invalid task tag filter (Study, Build, Personal, or Daily).' });
     }
 
     const clauses = [];
@@ -563,7 +637,9 @@ function createApp(options = {}) {
       clauses.push('status = ?');
       params.push(statusFilter);
     }
-    if (tagFilter) {
+    if (tagFilter === 'Daily') {
+      clauses.push('is_daily = 1');
+    } else if (tagFilter) {
       clauses.push('tag = ?');
       params.push(tagFilter);
     }
@@ -591,9 +667,8 @@ function createApp(options = {}) {
       return res.status(400).json({ error: 'tag must be one of: Study, Build, Personal.' });
     }
 
-    const rawPriority = typeof body.priority === 'string' ? body.priority.trim().toLowerCase() : '';
-    const priority = rawPriority || 'medium';
-    if (!VALID_TASK_PRIORITIES.has(priority)) {
+    const priority = normalizeTaskPriority(body.priority);
+    if (!priority) {
       return res.status(400).json({ error: 'priority must be one of: high, medium, low.' });
     }
 
@@ -605,6 +680,13 @@ function createApp(options = {}) {
       return res.status(400).json({ error: 'est_sprints must be an integer between 1 and 20.' });
     }
 
+    const isDaily = (body.isDaily ?? body.is_daily) ? 1 : 0;
+    const dueDate = parseDueDate(body.dueDate ?? body.due_date);
+    if (dueDate === undefined) {
+      return res.status(400).json({ error: 'dueDate must be YYYY-MM-DD or null.' });
+    }
+    const subtasksJson = JSON.stringify(sanitizeSubtasks(body.subtasks));
+
     const isTop3 = body.is_top3 === true || body.is_top3 === 1 || body.is_top3 === '1' || body.is_top3 === 'true' ? 1 : 0;
     if (isTop3) {
       const { cnt } = db.prepare("SELECT COUNT(*) AS cnt FROM tasks WHERE is_top3 = 1 AND status = 'todo'").get();
@@ -615,9 +697,9 @@ function createApp(options = {}) {
 
     const now = new Date().toISOString();
     const info = db.prepare(`
-      INSERT INTO tasks (title, tag, priority, est_sprints, completed_sprints, is_top3, status, created_at)
-      VALUES (?, ?, ?, ?, 0, ?, 'todo', ?)
-    `).run(title, tag, priority, estSprints, isTop3, now);
+      INSERT INTO tasks (title, tag, priority, est_sprints, completed_sprints, is_top3, status, is_daily, streak, last_completed_date, due_date, subtasks_json, created_at)
+      VALUES (?, ?, ?, ?, 0, ?, 'todo', ?, 0, NULL, ?, ?, ?)
+    `).run(title, tag, priority, estSprints, isTop3, isDaily, dueDate, subtasksJson, now);
 
     const task = formatTaskRow(db.prepare('SELECT * FROM tasks WHERE id = ?').get(info.lastInsertRowid));
     return res.status(201).json({ task });
@@ -654,10 +736,11 @@ function createApp(options = {}) {
 
     let priority = existing.priority;
     if (body.priority !== undefined) {
-      if (typeof body.priority !== 'string' || !VALID_TASK_PRIORITIES.has(body.priority.trim().toLowerCase())) {
+      const nextPrio = normalizeTaskPriority(body.priority);
+      if (!nextPrio) {
         return res.status(400).json({ error: 'priority must be high, medium, or low.' });
       }
-      priority = body.priority.trim().toLowerCase();
+      priority = nextPrio;
     }
 
     let estSprints = existing.est_sprints;
@@ -680,12 +763,51 @@ function createApp(options = {}) {
       completedSprints += 1;
     }
 
+    let isDaily = existing.is_daily ? 1 : 0;
+    if (body.isDaily !== undefined || body.is_daily !== undefined) {
+      isDaily = (body.isDaily ?? body.is_daily) ? 1 : 0;
+    }
+
+    let dueDate = existing.due_date || null;
+    if (body.dueDate !== undefined || body.due_date !== undefined) {
+      const nextDue = parseDueDate(body.dueDate ?? body.due_date);
+      if (nextDue === undefined) {
+        return res.status(400).json({ error: 'dueDate must be YYYY-MM-DD or null.' });
+      }
+      dueDate = nextDue;
+    }
+
+    let subtasksJson = existing.subtasks_json || '[]';
+    if (body.subtasks !== undefined) {
+      subtasksJson = JSON.stringify(sanitizeSubtasks(body.subtasks));
+    }
+
     let status = existing.status;
     if (body.status !== undefined) {
       if (typeof body.status !== 'string' || !VALID_TASK_STATUSES.has(body.status.trim())) {
         return res.status(400).json({ error: 'status must be todo or done.' });
       }
       status = body.status.trim();
+    }
+
+    let streak = Number(existing.streak) || 0;
+    let lastCompletedDate = existing.last_completed_date || null;
+    if (body.streak !== undefined && Number.isInteger(Number(body.streak)) && Number(body.streak) >= 0) {
+      streak = Number(body.streak);
+    } else if (isDaily && status !== existing.status) {
+      const today = getLocalDateKey();
+      const yesterday = getYesterdayDateKey(today);
+      if (status === 'done' && lastCompletedDate !== today) {
+        streak += 1;
+        lastCompletedDate = today;
+      } else if (status === 'todo' && lastCompletedDate === today) {
+        streak = Math.max(0, streak - 1);
+        lastCompletedDate = streak > 0 ? yesterday : null;
+      }
+    }
+    if (body.lastCompletedDate !== undefined || body.last_completed_date !== undefined) {
+      const explicitDate = body.lastCompletedDate ?? body.last_completed_date;
+      lastCompletedDate = explicitDate ? String(explicitDate).trim().slice(0, 10) : null;
     }
 
     let isTop3 = existing.is_top3;
@@ -702,9 +824,13 @@ function createApp(options = {}) {
 
     db.prepare(`
       UPDATE tasks
-      SET title = ?, tag = ?, priority = ?, est_sprints = ?, completed_sprints = ?, is_top3 = ?, status = ?
+      SET title = ?, tag = ?, priority = ?, est_sprints = ?, completed_sprints = ?, is_top3 = ?, status = ?,
+          is_daily = ?, streak = ?, last_completed_date = ?, due_date = ?, subtasks_json = ?
       WHERE id = ?
-    `).run(title, tag, priority, estSprints, completedSprints, isTop3, status, id);
+    `).run(
+      title, tag, priority, estSprints, completedSprints, isTop3, status,
+      isDaily, streak, lastCompletedDate, dueDate, subtasksJson, id
+    );
 
     const task = formatTaskRow(db.prepare('SELECT * FROM tasks WHERE id = ?').get(id));
     return res.json({ task });

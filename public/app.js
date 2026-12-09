@@ -7,6 +7,18 @@
   const MICRO_GATE_SECONDS = 120;
   const URGE_COOLDOWN_SECONDS = 15;
 
+  function getLocalDateKey(d = new Date()) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function getYesterdayDateKey(todayKey) {
+    const [y, m, d] = todayKey.split('-').map(Number);
+    return getLocalDateKey(new Date(y, m - 1, d - 1));
+  }
+
   // --- Application State ---
   const state = {
     activeView: 'focus',
@@ -35,6 +47,8 @@
     activeTaskId: null,
     tasks: [],
     taskTagFilter: 'all',
+    expandedTaskIds: new Set(),
+    lastKnownDateKey: getLocalDateKey(),
 
     // FocusTube state
     videoId: '',
@@ -1199,7 +1213,34 @@
       }
 
       if (pathname === '/api/tasks') {
-        const tasks = readJson('tasks', []);
+        const normalizeTask = (t) => ({
+          ...t,
+          priority: t.priority === 'med' ? 'medium' : (['high', 'medium', 'low'].includes(t.priority) ? t.priority : 'medium'),
+          is_top3: t.is_top3 ? 1 : 0,
+          isDaily: Boolean(t.isDaily ?? t.is_daily),
+          is_daily: Boolean(t.isDaily ?? t.is_daily),
+          streak: Number(t.streak) || 0,
+          lastCompletedDate: t.lastCompletedDate ?? t.last_completed_date ?? null,
+          last_completed_date: t.lastCompletedDate ?? t.last_completed_date ?? null,
+          dueDate: t.dueDate ?? t.due_date ?? null,
+          due_date: t.dueDate ?? t.due_date ?? null,
+          subtasks: Array.isArray(t.subtasks) ? t.subtasks : []
+        });
+
+        let tasks = readJson('tasks', []).map(normalizeTask);
+        const today = getLocalDateKey();
+        const yesterday = getYesterdayDateKey(today);
+        let rolledOver = false;
+        tasks = tasks.map((t) => {
+          if (t.isDaily && t.lastCompletedDate && t.lastCompletedDate < today) {
+            rolledOver = true;
+            const keepStreak = t.lastCompletedDate === yesterday ? t.streak : 0;
+            return { ...t, status: 'todo', streak: keepStreak };
+          }
+          return t;
+        });
+        if (rolledOver) writeJson('tasks', tasks);
+
         if (method === 'GET') {
           const sorted = [...tasks].sort(
             (a, b) => ((a.status === 'done') - (b.status === 'done')) || (b.is_top3 - a.is_top3) || (b.id - a.id)
@@ -1214,16 +1255,27 @@
           if (wantsTop3 && activeTop3 >= 3) {
             throw new Error('Daily Top-3 is full (max 3 active tasks). Unpin one first.');
           }
-          const task = {
+          const rawPrio = String(body.priority || 'medium').toLowerCase();
+          const priority = rawPrio === 'med' ? 'medium' : (['high', 'medium', 'low'].includes(rawPrio) ? rawPrio : 'medium');
+          const due = body.dueDate ?? body.due_date ?? null;
+          const isDaily = Boolean(body.isDaily ?? body.is_daily);
+          const subtasks = Array.isArray(body.subtasks) ? body.subtasks : [];
+          const task = normalizeTask({
             id: nextId('tasks'),
             title,
             tag: ['Study', 'Build', 'Personal'].includes(body.tag) ? body.tag : 'Study',
-            est_sprints: Math.max(1, Math.min(10, Number(body.est_sprints) || 1)),
+            priority,
+            est_sprints: Math.max(1, Math.min(20, Number(body.est_sprints) || 1)),
             completed_sprints: 0,
             is_top3: wantsTop3 ? 1 : 0,
             status: 'todo',
+            isDaily,
+            streak: 0,
+            lastCompletedDate: null,
+            dueDate: due || null,
+            subtasks,
             created_at: now
-          };
+          });
           tasks.push(task);
           writeJson('tasks', tasks);
           return { task };
@@ -1238,6 +1290,8 @@
           const idx = tasks.findIndex((t) => t.id === id);
           if (idx === -1) throw new Error('Task not found.');
           const prev = tasks[idx];
+          const prevDaily = Boolean(prev.isDaily ?? prev.is_daily);
+          const nextDaily = (body.isDaily ?? body.is_daily) !== undefined ? Boolean(body.isDaily ?? body.is_daily) : prevDaily;
           const nextStatus = body.status !== undefined ? body.status : prev.status;
           const nextTop3 = body.is_top3 !== undefined ? (body.is_top3 ? 1 : 0) : prev.is_top3;
           if (nextTop3 && nextStatus === 'todo' && !(prev.is_top3 && prev.status === 'todo')) {
@@ -1246,12 +1300,48 @@
               throw new Error('Daily Top-3 is full (max 3 active tasks). Unpin one first.');
             }
           }
+
+          let nextStreak = Number(prev.streak) || 0;
+          let nextLastDone = prev.lastCompletedDate ?? prev.last_completed_date ?? null;
+          if (body.streak !== undefined && Number.isFinite(Number(body.streak))) {
+            nextStreak = Math.max(0, Number(body.streak));
+          } else if (nextDaily && nextStatus !== prev.status) {
+            const today = getLocalDateKey();
+            const yesterday = getYesterdayDateKey(today);
+            if (nextStatus === 'done' && nextLastDone !== today) {
+              nextStreak += 1;
+              nextLastDone = today;
+            } else if (nextStatus === 'todo' && nextLastDone === today) {
+              nextStreak = Math.max(0, nextStreak - 1);
+              nextLastDone = nextStreak > 0 ? yesterday : null;
+            }
+          }
+          if (body.lastCompletedDate !== undefined || body.last_completed_date !== undefined) {
+            nextLastDone = body.lastCompletedDate ?? body.last_completed_date ?? null;
+          }
+
+          const rawPrio = body.priority !== undefined ? String(body.priority).toLowerCase() : (prev.priority || 'medium');
+          const nextPrio = rawPrio === 'med' ? 'medium' : (['high', 'medium', 'low'].includes(rawPrio) ? rawPrio : 'medium');
+          const nextDue = (body.dueDate !== undefined || body.due_date !== undefined)
+            ? (body.dueDate ?? body.due_date ?? null)
+            : (prev.dueDate ?? prev.due_date ?? null);
+          const nextSubtasks = Array.isArray(body.subtasks) ? body.subtasks : (Array.isArray(prev.subtasks) ? prev.subtasks : []);
+
           tasks[idx] = {
             ...prev,
             ...(body.title !== undefined ? { title: String(body.title).trim() } : {}),
             ...(body.tag !== undefined ? { tag: body.tag } : {}),
             ...(body.est_sprints !== undefined ? { est_sprints: Number(body.est_sprints) } : {}),
             ...(body.completed_sprints !== undefined ? { completed_sprints: Number(body.completed_sprints) } : {}),
+            priority: nextPrio,
+            isDaily: nextDaily,
+            is_daily: nextDaily,
+            streak: nextStreak,
+            lastCompletedDate: nextLastDone,
+            last_completed_date: nextLastDone,
+            dueDate: nextDue,
+            due_date: nextDue,
+            subtasks: nextSubtasks,
             is_top3: nextTop3,
             status: nextStatus
           };
@@ -1300,7 +1390,20 @@
 
     function importAllData(data) {
       const sessions = Array.isArray(data.sessions) ? data.sessions : [];
-      const tasks = Array.isArray(data.tasks) ? data.tasks : [];
+      const tasks = Array.isArray(data.tasks)
+        ? data.tasks.map((t) => ({
+            ...t,
+            priority: t?.priority === 'med' ? 'medium' : (t?.priority || 'medium'),
+            isDaily: Boolean(t?.isDaily ?? t?.is_daily),
+            is_daily: Boolean(t?.isDaily ?? t?.is_daily),
+            streak: Number(t?.streak) || 0,
+            lastCompletedDate: t?.lastCompletedDate ?? t?.last_completed_date ?? null,
+            last_completed_date: t?.lastCompletedDate ?? t?.last_completed_date ?? null,
+            dueDate: t?.dueDate ?? t?.due_date ?? null,
+            due_date: t?.dueDate ?? t?.due_date ?? null,
+            subtasks: Array.isArray(t?.subtasks) ? t.subtasks : []
+          }))
+        : [];
       const notes = Array.isArray(data.notes) ? data.notes : [];
       const queue = Array.isArray(data.queue) ? data.queue : [];
       const urges = Array.isArray(data.urges) ? data.urges : [];
@@ -2748,38 +2851,111 @@
     }
   }
 
+  function sortTasksForDisplay(list) {
+    const today = getLocalDateKey();
+    const prioWeight = { high: 3, medium: 2, med: 2, low: 1 };
+    return [...list].sort((a, b) => {
+      const doneDiff = (a.status === 'done' ? 1 : 0) - (b.status === 'done' ? 1 : 0);
+      if (doneDiff !== 0) return doneDiff;
+      const aDue = a.dueDate || a.due_date || '';
+      const bDue = b.dueDate || b.due_date || '';
+      const aOverdue = a.status === 'todo' && aDue && aDue < today ? 1 : 0;
+      const bOverdue = b.status === 'todo' && bDue && bDue < today ? 1 : 0;
+      if (bOverdue !== aOverdue) return bOverdue - aOverdue;
+      const pDiff = (prioWeight[b.priority] || 2) - (prioWeight[a.priority] || 2);
+      if (pDiff !== 0) return pDiff;
+      return (Number(b.id) || 0) - (Number(a.id) || 0);
+    });
+  }
+
   function renderTaskRow(task) {
     const doneClass = task.status === 'done' ? 'is-done' : '';
     const topClass = task.is_top3 && task.status === 'todo' ? 'is-top3' : '';
     const starChar = task.is_top3 ? '★' : '☆';
+    const isDaily = Boolean(task.isDaily ?? task.is_daily);
+    const streak = Number(task.streak) || 0;
+    const dueDate = task.dueDate || task.due_date || null;
+    const today = getLocalDateKey();
+    const isOverdue = Boolean(dueDate && dueDate < today && task.status === 'todo');
+    const prio = task.priority || 'medium';
+    const subtasks = Array.isArray(task.subtasks) ? task.subtasks : [];
+    const doneSub = subtasks.filter((s) => s.done).length;
+    const isExpanded = state.expandedTaskIds.has(task.id);
+
+    const prioBadge = prio === 'high'
+      ? `<span class="task-tag-pill task-prio-pill is-high">HIGH</span>`
+      : prio === 'low'
+        ? `<span class="task-tag-pill task-prio-pill is-low">LOW</span>`
+        : '';
+    const dailyBadge = isDaily
+      ? `<span class="task-daily-pill">DAILY &middot; ${streak}d</span>`
+      : '';
+    const dueBadge = dueDate
+      ? `<span class="task-due-pill ${isOverdue ? 'is-overdue' : ''}">${isOverdue ? 'OVERDUE &middot; ' : 'DUE '}${escapeHtml(dueDate.slice(5))}</span>`
+      : '';
+
+    const subtasksHtml = isExpanded
+      ? `
+        <div class="task-subtasks-box" id="task-subtasks-${task.id}">
+          ${subtasks
+            .map(
+              (st) => `
+              <div class="subtask-row ${st.done ? 'is-done' : ''}">
+                <label class="subtask-row-left">
+                  <input type="checkbox" class="queue-check" data-subtask-toggle="${task.id}:${escapeHtml(st.id)}" ${st.done ? 'checked' : ''} />
+                  <span class="subtask-row-title">${escapeHtml(st.title)}</span>
+                </label>
+                <button type="button" class="btn-danger-ghost btn-sm" data-subtask-del="${task.id}:${escapeHtml(st.id)}" title="Remove subtask">&times;</button>
+              </div>`
+            )
+            .join('')}
+          <form class="subtask-add-form" data-subtask-form="${task.id}">
+            <input type="text" class="hud-input subtask-add-input" maxlength="140" placeholder="Add subtask &amp; press Enter..." autocomplete="off" />
+            <button type="submit" class="btn-ghost btn-sm">+</button>
+          </form>
+        </div>`
+      : '';
+
     return `
-      <div class="task-row ${topClass} ${doneClass}">
-        <div class="task-row-left">
-          <input
-            type="checkbox"
-            class="queue-check"
-            data-task-toggle="${task.id}"
-            ${task.status === 'done' ? 'checked' : ''}
-            aria-label="Mark ${escapeHtml(task.title)} done"
-          />
-          <button
-            type="button"
-            class="task-star-btn ${task.is_top3 ? 'is-starred' : ''}"
-            data-task-top3="${task.id}"
-            title="${task.is_top3 ? 'Unpin from Daily Top-3' : 'Pin to Daily Top-3 (max 3)'}"
-          >${starChar}</button>
-          <div class="task-info">
-            <div class="task-title">${escapeHtml(task.title)}</div>
-            <div class="task-meta mono">
-              <span class="task-tag-pill">${escapeHtml(task.tag)}</span>
-              <span>${task.completed_sprints}/${task.est_sprints} sprints</span>
+      <div class="task-card-wrap ${topClass} ${doneClass}">
+        <div class="task-card-main">
+          <div class="task-row-left">
+            <input
+              type="checkbox"
+              class="queue-check"
+              data-task-toggle="${task.id}"
+              ${task.status === 'done' ? 'checked' : ''}
+              aria-label="Mark ${escapeHtml(task.title)} done"
+            />
+            <button
+              type="button"
+              class="task-star-btn ${task.is_top3 ? 'is-starred' : ''}"
+              data-task-top3="${task.id}"
+              title="${task.is_top3 ? 'Unpin from Daily Top-3' : 'Pin to Daily Top-3 (max 3)'}"
+            >${starChar}</button>
+            <div class="task-info">
+              <div class="task-title">${escapeHtml(task.title)}</div>
+              <div class="task-meta mono">
+                <span class="task-tag-pill">${escapeHtml(task.tag)}</span>
+                ${prioBadge}
+                ${dailyBadge}
+                ${dueBadge}
+                <span>${task.completed_sprints}/${task.est_sprints} sprints</span>
+              </div>
             </div>
           </div>
+          <div class="task-row-actions">
+            <button
+              type="button"
+              class="task-subtask-toggle ${isExpanded ? 'is-open' : ''}"
+              data-task-subtasks-toggle="${task.id}"
+              title="Toggle Subtasks (${doneSub}/${subtasks.length})"
+            >${isExpanded ? '&#9662;' : '&#9656;'} ${doneSub}/${subtasks.length}</button>
+            ${task.status === 'todo' ? `<button type="button" class="btn-ghost btn-sm" data-task-focus="${task.id}" title="Lock into Focus Gate">Focus &#9654;</button>` : ''}
+            <button type="button" class="btn-danger-ghost btn-sm" data-task-delete="${task.id}" title="Delete task">&times;</button>
+          </div>
         </div>
-        <div class="task-row-actions">
-          ${task.status === 'todo' ? `<button type="button" class="btn-ghost btn-sm" data-task-focus="${task.id}" title="Lock into Focus Gate">Focus &#9654;</button>` : ''}
-          <button type="button" class="btn-danger-ghost btn-sm" data-task-delete="${task.id}" title="Delete task">&times;</button>
-        </div>
+        ${subtasksHtml}
       </div>
     `;
   }
@@ -2795,10 +2971,12 @@
 
     const visible = state.taskTagFilter === 'all'
       ? state.tasks
-      : state.tasks.filter((t) => t.tag === state.taskTagFilter);
+      : state.taskTagFilter === 'Daily'
+        ? state.tasks.filter((t) => Boolean(t.isDaily ?? t.is_daily))
+        : state.tasks.filter((t) => t.tag === state.taskTagFilter);
 
-    const top3Tasks = visible.filter((t) => t.is_top3 && t.status === 'todo');
-    const backlogTasks = visible.filter((t) => !(t.is_top3 && t.status === 'todo'));
+    const top3Tasks = sortTasksForDisplay(visible.filter((t) => t.is_top3 && t.status === 'todo'));
+    const backlogTasks = sortTasksForDisplay(visible.filter((t) => !(t.is_top3 && t.status === 'todo')));
 
     top3El.innerHTML = top3Tasks.length
       ? top3Tasks.map(renderTaskRow).join('')
@@ -3720,21 +3898,29 @@
         return;
       }
       const parsedEst = Math.min(20, Math.max(1, Number.parseInt($('task-est-input').value, 10) || 1));
+      const priority = $('task-priority-select')?.value || 'medium';
+      const isDaily = Boolean($('task-daily-input')?.checked);
+      const dueDate = $('task-due-input')?.value || null;
       try {
         await api('/api/tasks', {
           method: 'POST',
           body: JSON.stringify({
             title,
             tag: $('task-tag-select').value || 'Study',
-            priority: 'medium',
+            priority,
             est_sprints: parsedEst,
+            isDaily,
+            dueDate,
             is_top3: false
           })
         });
         $('task-title-input').value = '';
         $('task-est-input').value = '1';
+        if ($('task-priority-select')) $('task-priority-select').value = 'medium';
+        if ($('task-daily-input')) $('task-daily-input').checked = false;
+        if ($('task-due-input')) $('task-due-input').value = '';
         await refreshTasks();
-        showToast('Task added to backlog.');
+        showToast(isDaily ? 'Daily habit added.' : 'Task added to backlog.');
       } catch (err) {
         showToast(err.message);
       }
@@ -3749,6 +3935,23 @@
     });
 
     $('task-backlog-card').addEventListener('change', (e) => {
+      const subCb = e.target.closest('[data-subtask-toggle]');
+      if (subCb) {
+        const [taskIdStr, subId] = subCb.dataset.subtaskToggle.split(':');
+        const task = state.tasks.find((t) => t.id === Number(taskIdStr));
+        if (!task) return;
+        const nextSubs = (task.subtasks || []).map((st) =>
+          st.id === subId ? { ...st, done: subCb.checked } : st
+        );
+        api(`/api/tasks/${task.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ subtasks: nextSubs })
+        })
+          .then(() => refreshTasks())
+          .catch((err) => showToast(err.message));
+        return;
+      }
+
       const cb = e.target.closest('[data-task-toggle]');
       if (!cb) return;
       api(`/api/tasks/${cb.dataset.taskToggle}`, {
@@ -3759,7 +3962,55 @@
         .catch((err) => showToast(err.message));
     });
 
+    $('task-backlog-card').addEventListener('submit', (e) => {
+      const subForm = e.target.closest('[data-subtask-form]');
+      if (!subForm) return;
+      e.preventDefault();
+      const taskId = Number(subForm.dataset.subtaskForm);
+      const task = state.tasks.find((t) => t.id === taskId);
+      const input = subForm.querySelector('.subtask-add-input');
+      const subTitle = input?.value.trim() || '';
+      if (!task || !subTitle) return;
+      const nextSubs = [
+        ...(task.subtasks || []),
+        { id: `st_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, title: subTitle, done: false }
+      ];
+      api(`/api/tasks/${taskId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ subtasks: nextSubs })
+      })
+        .then(() => {
+          state.expandedTaskIds.add(taskId);
+          return refreshTasks();
+        })
+        .catch((err) => showToast(err.message));
+    });
+
     $('task-backlog-card').addEventListener('click', (e) => {
+      const toggleSub = e.target.closest('[data-task-subtasks-toggle]');
+      if (toggleSub) {
+        const id = Number(toggleSub.dataset.taskSubtasksToggle);
+        if (state.expandedTaskIds.has(id)) state.expandedTaskIds.delete(id);
+        else state.expandedTaskIds.add(id);
+        renderTasks();
+        return;
+      }
+
+      const delSub = e.target.closest('[data-subtask-del]');
+      if (delSub) {
+        const [taskIdStr, subId] = delSub.dataset.subtaskDel.split(':');
+        const task = state.tasks.find((t) => t.id === Number(taskIdStr));
+        if (!task) return;
+        const nextSubs = (task.subtasks || []).filter((st) => st.id !== subId);
+        api(`/api/tasks/${task.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ subtasks: nextSubs })
+        })
+          .then(() => refreshTasks())
+          .catch((err) => showToast(err.message));
+        return;
+      }
+
       const starBtn = e.target.closest('[data-task-top3]');
       if (starBtn) {
         const id = Number(starBtn.dataset.taskTop3);
@@ -4378,6 +4629,16 @@
     renderTargetDatePill();
     renderPinnedSites();
     setInterval(renderTargetDatePill, 30000);
+    setInterval(() => {
+      const todayKey = getLocalDateKey();
+      if (todayKey !== state.lastKnownDateKey) {
+        state.lastKnownDateKey = todayKey;
+        refreshTasks();
+      }
+    }, 60000);
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
     await checkHealth();
     loadTelemetryAndVault();
     refreshStudyQueue();

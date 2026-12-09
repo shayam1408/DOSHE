@@ -1,0 +1,30 @@
+{
+  "name": "DOSHE — Intent-Based Focus & FocusTube OS",
+  "short_name": "DOSHE",
+  "description": "Calm Anti-Doomscroll Focus Gate, FocusTube Study Workspace, Study Deck & Telemetry Vault.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#06090e",
+  "theme_color": "#06090e",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

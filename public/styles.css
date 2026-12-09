@@ -2639,3 +2639,169 @@ kbd {
   justify-content: space-between;
   gap: 8px;
 }
+
+/* Pass 4: Intent Backlog Habits, Priority/Due Date, Subtasks */
+.task-add-meta-row {
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.task-daily-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-void);
+  border: 1px solid var(--border-hairline);
+  font-size: 11px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.task-daily-chip input {
+  accent-color: var(--accent);
+  margin: 0;
+}
+
+.task-due-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--text-muted);
+  flex: 1;
+  min-width: 0;
+}
+
+.task-due-input {
+  padding: 5px 8px !important;
+  font-size: 11px !important;
+  min-width: 0;
+  flex: 1;
+}
+
+.task-card-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-void);
+  border: 1px solid var(--border-hairline);
+}
+
+.task-card-wrap.is-top3 {
+  border-color: var(--accent-border);
+  background: rgba(94, 234, 212, 0.03);
+}
+
+.task-card-wrap.is-done {
+  opacity: 0.58;
+}
+
+.task-card-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.task-meta {
+  flex-wrap: wrap;
+}
+
+.task-prio-pill.is-high {
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fcd34d;
+  background: var(--amber-dim);
+}
+
+.task-prio-pill.is-low {
+  opacity: 0.72;
+}
+
+.task-daily-pill {
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.task-due-pill {
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-hairline);
+  color: var(--text-secondary);
+}
+
+.task-due-pill.is-overdue {
+  border-color: rgba(244, 63, 94, 0.45);
+  background: var(--danger-dim);
+  color: #fda4af;
+}
+
+.task-subtask-toggle {
+  background: transparent;
+  border: 1px solid var(--border-hairline);
+  color: var(--text-muted);
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+.task-subtask-toggle:hover,
+.task-subtask-toggle.is-open {
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.task-subtasks-box {
+  padding-top: 6px;
+  margin-top: 2px;
+  border-top: 1px dashed var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.subtask-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.subtask-row-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.subtask-row-title {
+  word-break: break-word;
+}
+
+.subtask-row.is-done .subtask-row-title {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+.subtask-add-form {
+  display: flex;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.subtask-add-input {
+  padding: 4px 8px !important;
+  font-size: 11px !important;
+}

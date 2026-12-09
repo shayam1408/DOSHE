@@ -546,10 +546,81 @@ test('AI Study Coach (/api/coach) transcript-only input, flashcards mode, and Cl
     const pagesData = await pagesRes.json();
     assert.equal(pagesData.api_version, 'v1');
     assert.equal(pagesData.fallback_used, true);
-    assert.ok(pagesData.flashcards.length >= 3);
-    assert.ok(pagesData.quiz.length >= 3);
+    assert.equal(pagesData.flashcards.length >= 3, true);
+    assert.equal(pagesData.quiz.length >= 3, true);
   } finally {
     if (prevGeminiKey !== undefined) process.env.GEMINI_API_KEY = prevGeminiKey;
+    await srv.close();
+  }
+});
+
+test('Pass 4 Backlog: Daily Habit streaks, priority/dueDate, and subtasks (/api/tasks)', async () => {
+  const srv = await startTestServer();
+  try {
+    // 1. Create a Daily Habit with High priority, dueDate, and 2 subtasks
+    const createRes = await fetch(`${srv.baseUrl}/api/tasks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Daily Algorithms Drill',
+        tag: 'Study',
+        priority: 'high',
+        isDaily: true,
+        dueDate: '2026-12-31',
+        subtasks: [
+          { id: 's1', title: 'Warmup array problem', done: true },
+          { id: 's2', title: 'Review graph BFS', done: false }
+        ]
+      })
+    });
+    assert.equal(createRes.status, 201);
+    const created = (await createRes.json()).task;
+    assert.equal(created.isDaily, true);
+    assert.equal(created.priority, 'high');
+    assert.equal(created.dueDate, '2026-12-31');
+    assert.equal(created.streak, 0);
+    assert.equal(created.subtasks.length, 2);
+
+    // 2. Check off daily task -> streak increments to 1, then uncheck same day -> reverts to 0
+    const doneRes = await fetch(`${srv.baseUrl}/api/tasks/${created.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'done' })
+    });
+    assert.equal(doneRes.status, 200);
+    const doneTask = (await doneRes.json()).task;
+    assert.equal(doneTask.status, 'done');
+    assert.equal(doneTask.streak, 1);
+    assert.ok(doneTask.lastCompletedDate);
+
+    const undoRes = await fetch(`${srv.baseUrl}/api/tasks/${created.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'todo' })
+    });
+    assert.equal(undoRes.status, 200);
+    const undoneTask = (await undoRes.json()).task;
+    assert.equal(undoneTask.status, 'todo');
+    assert.equal(undoneTask.streak, 0);
+
+    // 3. Simulate yesterday completion -> GET /api/tasks rolls over to todo keeping streak
+    const now = new Date();
+    const yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    const yestKey = `${yest.getFullYear()}-${String(yest.getMonth() + 1).padStart(2, '0')}-${String(yest.getDate()).padStart(2, '0')}`;
+
+    await fetch(`${srv.baseUrl}/api/tasks/${created.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'done', streak: 2, lastCompletedDate: yestKey })
+    });
+
+    const dailyFilterRes = await fetch(`${srv.baseUrl}/api/tasks?tag=Daily`);
+    assert.equal(dailyFilterRes.status, 200);
+    const dailyList = (await dailyFilterRes.json()).tasks;
+    assert.equal(dailyList.length, 1);
+    assert.equal(dailyList[0].status, 'todo');
+    assert.equal(dailyList[0].streak, 2);
+  } finally {
     await srv.close();
   }
 });
