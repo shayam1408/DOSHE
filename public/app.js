@@ -28,8 +28,9 @@
     canvasTheme: 'off', // 'off' | 'aurora' | 'rain' | 'orbit' | 'ribbon'
     audioMode: 'off', // 'off' | 'brown' | 'pink' | 'rain' | 'cafe' | 'hall' | 'gamma' | 'drone'
     lastActiveAudioMode: 'rain',
-    audioVolume: 0.12,
-    audioVolumePct: 35,
+    audioVolume: 0.07,
+    audioVolumePct: 28,
+    staticApiMode: false,
     activeTaskId: null,
     tasks: [],
     taskTagFilter: 'all',
@@ -38,6 +39,7 @@
     videoId: '',
     videoTitle: '',
     videoAuthor: '',
+    autoFilledTitleVideoId: '',
     studyClockSec: 0,
     studyClockRunning: false,
     studyClockInterval: null,
@@ -93,11 +95,11 @@
         let lastOut = 0;
         for (let i = 0; i < length; i += 1) {
           const white = Math.random() * 2 - 1;
-          lastOut = (lastOut + 0.02 * white) / 1.02;
-          output[i] = lastOut * 3.2;
+          lastOut = (lastOut + 0.015 * white) / 1.015;
+          output[i] = Math.max(-0.9, Math.min(0.9, lastOut * 2.4));
         }
       } else {
-        // Paul Kellet pink noise approximation (also base for rain/cafe/hall/gamma air)
+        // Warm Paul Kellet pink noise base for pink/rain/cafe/hall/gamma
         let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
         for (let i = 0; i < length; i += 1) {
           const white = Math.random() * 2 - 1;
@@ -107,14 +109,9 @@
           b3 = 0.86650 * b3 + white * 0.3104856;
           b4 = 0.55000 * b4 + white * 0.5329522;
           b5 = -0.7616 * b5 - white * 0.0168980;
-          let sample = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.08;
+          const sample = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.07;
           b6 = white * 0.115926;
-
-          // Subtle micro-droplet texture for rain preset
-          if (mode === 'rain' && Math.random() < 0.0018) {
-            sample += (Math.random() * 2 - 1) * 0.22;
-          }
-          output[i] = sample;
+          output[i] = Math.max(-0.9, Math.min(0.9, sample));
         }
       }
       return buffer;
@@ -140,22 +137,22 @@
       const gain = ctx.createGain();
       const now = ctx.currentTime;
       gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, state.audioVolume), now + 0.45);
+      gain.gain.linearRampToValueAtTime(Math.max(0.0001, state.audioVolume), now + 0.35);
       gain.connect(ctx.destination);
       this.gainNode = gain;
 
       if (mode === 'drone') {
         const filter = ctx.createBiquadFilter();
         filter.type = 'lowpass';
-        filter.frequency.setValueAtTime(340, now);
-        filter.Q.setValueAtTime(0.7, now);
+        filter.frequency.setValueAtTime(300, now);
+        filter.Q.setValueAtTime(0.6, now);
         filter.connect(gain);
         this.extraNodes.push(filter);
 
         [
-          { freq: 110, type: 'sine', level: 0.48 },
-          { freq: 165, type: 'triangle', level: 0.22 },
-          { freq: 220, type: 'sine', level: 0.1 }
+          { freq: 110, type: 'sine', level: 0.42 },
+          { freq: 165, type: 'sine', level: 0.16 },
+          { freq: 220, type: 'sine', level: 0.08 }
         ].forEach((voice) => {
           const osc = ctx.createOscillator();
           const vGain = ctx.createGain();
@@ -171,15 +168,16 @@
       }
 
       if (mode === 'gamma') {
-        // 40Hz Binaural beat (200Hz L / 240Hz R) + whisper pink air bed
+        // Gentle 40Hz Binaural beat (200Hz L / 240Hz R) + warm filtered pink air bed
         const airSrc = ctx.createBufferSource();
         airSrc.buffer = this.createNoiseBuffer(ctx, 'pink');
         airSrc.loop = true;
         const airFilter = ctx.createBiquadFilter();
         airFilter.type = 'lowpass';
-        airFilter.frequency.setValueAtTime(700, now);
+        airFilter.frequency.setValueAtTime(560, now);
+        airFilter.Q.setValueAtTime(0.5, now);
         const airGain = ctx.createGain();
-        airGain.gain.setValueAtTime(0.28, now);
+        airGain.gain.setValueAtTime(0.38, now);
         airSrc.connect(airFilter);
         airFilter.connect(airGain);
         airGain.connect(gain);
@@ -195,7 +193,7 @@
           const tGain = ctx.createGain();
           osc.type = 'sine';
           osc.frequency.setValueAtTime(tone.freq, now);
-          tGain.gain.setValueAtTime(0.24, now);
+          tGain.gain.setValueAtTime(0.12, now);
           osc.connect(tGain);
           if (typeof ctx.createStereoPanner === 'function') {
             const panner = ctx.createStereoPanner();
@@ -218,45 +216,50 @@
       src.loop = true;
 
       if (mode === 'rain') {
-        const bp = ctx.createBiquadFilter();
-        bp.type = 'bandpass';
-        bp.frequency.setValueAtTime(980, now);
-        bp.Q.setValueAtTime(0.55, now);
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.setValueAtTime(240, now);
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(1250, now);
+        lp.Q.setValueAtTime(0.5, now);
 
         const modGain = ctx.createGain();
-        modGain.gain.setValueAtTime(0.85, now);
+        modGain.gain.setValueAtTime(0.8, now);
         const lfo = ctx.createOscillator();
         const lfoDepth = ctx.createGain();
-        lfo.frequency.setValueAtTime(0.22, now);
-        lfoDepth.gain.setValueAtTime(0.18, now);
+        lfo.frequency.setValueAtTime(0.18, now);
+        lfoDepth.gain.setValueAtTime(0.12, now);
         lfo.connect(lfoDepth);
         lfoDepth.connect(modGain.gain);
         lfo.start(now);
 
-        src.connect(bp);
-        bp.connect(modGain);
+        src.connect(hp);
+        hp.connect(lp);
+        lp.connect(modGain);
         modGain.connect(gain);
         src.start(now);
         this.sourceNode = src;
-        this.extraNodes.push(bp, modGain, lfo, lfoDepth);
+        this.extraNodes.push(hp, lp, modGain, lfo, lfoDepth);
         return;
       }
 
       if (mode === 'cafe') {
         const lp = ctx.createBiquadFilter();
         lp.type = 'lowpass';
-        lp.frequency.setValueAtTime(440, now);
+        lp.frequency.setValueAtTime(460, now);
+        lp.Q.setValueAtTime(0.5, now);
         const peak = ctx.createBiquadFilter();
         peak.type = 'peaking';
-        peak.frequency.setValueAtTime(760, now);
-        peak.gain.setValueAtTime(3.5, now);
+        peak.frequency.setValueAtTime(620, now);
+        peak.gain.setValueAtTime(2.2, now);
 
         const murmurGain = ctx.createGain();
-        murmurGain.gain.setValueAtTime(0.95, now);
+        murmurGain.gain.setValueAtTime(0.88, now);
         const lfo = ctx.createOscillator();
         const lfoDepth = ctx.createGain();
-        lfo.frequency.setValueAtTime(0.14, now);
-        lfoDepth.gain.setValueAtTime(0.2, now);
+        lfo.frequency.setValueAtTime(0.12, now);
+        lfoDepth.gain.setValueAtTime(0.14, now);
         lfo.connect(lfoDepth);
         lfoDepth.connect(murmurGain.gain);
         lfo.start(now);
@@ -272,12 +275,13 @@
       }
 
       if (mode === 'hall') {
-        // Steady HVAC hum (58Hz + 116Hz) + soft filtered room air + subtle 60 BPM clock pulse
+        // Warm HVAC hum (58Hz + 116Hz) + soft low-passed room air + subtle 60 BPM pulse
         const airLp = ctx.createBiquadFilter();
         airLp.type = 'lowpass';
-        airLp.frequency.setValueAtTime(360, now);
+        airLp.frequency.setValueAtTime(320, now);
+        airLp.Q.setValueAtTime(0.5, now);
         const airGain = ctx.createGain();
-        airGain.gain.setValueAtTime(0.55, now);
+        airGain.gain.setValueAtTime(0.45, now);
         src.connect(airLp);
         airLp.connect(airGain);
         airGain.connect(gain);
@@ -290,7 +294,7 @@
           const humGain = ctx.createGain();
           hum.type = 'sine';
           hum.frequency.setValueAtTime(hz, now);
-          humGain.gain.setValueAtTime(idx === 0 ? 0.18 : 0.07, now);
+          humGain.gain.setValueAtTime(idx === 0 ? 0.12 : 0.04, now);
           hum.connect(humGain);
           humGain.connect(gain);
           hum.start(now);
@@ -302,29 +306,35 @@
           const t = this.ctx.currentTime;
           const tickOsc = this.ctx.createOscillator();
           const tickGain = this.ctx.createGain();
-          tickOsc.type = 'triangle';
-          tickOsc.frequency.setValueAtTime(1600, t);
+          tickOsc.type = 'sine';
+          tickOsc.frequency.setValueAtTime(880, t);
           tickGain.gain.setValueAtTime(0.0001, t);
-          tickGain.gain.exponentialRampToValueAtTime(0.045, t + 0.003);
-          tickGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.025);
+          tickGain.gain.linearRampToValueAtTime(0.018, t + 0.006);
+          tickGain.gain.linearRampToValueAtTime(0.0001, t + 0.035);
           tickOsc.connect(tickGain);
           tickGain.connect(this.gainNode);
           tickOsc.start(t);
-          tickOsc.stop(t + 0.03);
+          tickOsc.stop(t + 0.04);
         }, 1000);
         return;
       }
 
-      // Default brown or pink noise
-      src.connect(gain);
+      // Warm low-pass filtered brown or pink noise
+      const toneLp = ctx.createBiquadFilter();
+      toneLp.type = 'lowpass';
+      toneLp.frequency.setValueAtTime(mode === 'brown' ? 520 : 820, now);
+      toneLp.Q.setValueAtTime(0.5, now);
+      src.connect(toneLp);
+      toneLp.connect(gain);
       src.start(now);
       this.sourceNode = src;
+      this.extraNodes.push(toneLp);
     },
 
     setVolumePct(pct) {
       const clamped = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
       state.audioVolumePct = clamped;
-      state.audioVolume = clamped === 0 ? 0.0001 : (clamped / 100) * 0.35;
+      state.audioVolume = clamped === 0 ? 0.0001 : (clamped / 100) * 0.25;
 
       if ($('topbar-audio-volume')) $('topbar-audio-volume').value = String(clamped);
       if ($('noise-volume')) $('noise-volume').value = String(clamped);
@@ -663,18 +673,27 @@
     const raw = String(input || '').trim();
     if (!raw) return null;
     if (/^[A-Za-z0-9_-]{11}$/.test(raw)) return raw;
-    const bareCandidate = raw.split(/[?&#/]/)[0];
-    if (!raw.includes('.') && /^[A-Za-z0-9_-]{11}$/.test(bareCandidate)) {
-      return bareCandidate;
-    }
+    if (/\s/.test(raw)) return null;
 
     try {
-      const url = new URL(raw.startsWith('http') ? raw : `https://${raw}`);
-      if (url.hostname.includes('youtu.be')) {
+      const hasProto = /^https?:\/\//i.test(raw);
+      if (!hasProto && !raw.includes('.')) return null;
+      const url = new URL(hasProto ? raw : `https://${raw}`);
+      const host = url.hostname.toLowerCase();
+      const isShort = host === 'youtu.be' || host === 'www.youtu.be';
+      const isYt =
+        host === 'youtube.com' ||
+        host === 'www.youtube.com' ||
+        host === 'm.youtube.com' ||
+        host === 'music.youtube.com' ||
+        host === 'youtube-nocookie.com' ||
+        host === 'www.youtube-nocookie.com';
+
+      if (isShort) {
         const seg = url.pathname.split('/').filter(Boolean)[0];
         return seg && /^[A-Za-z0-9_-]{11}$/.test(seg) ? seg : null;
       }
-      if (url.hostname.includes('youtube.com') || url.hostname.includes('youtube-nocookie.com')) {
+      if (isYt) {
         const v = url.searchParams.get('v');
         if (v && /^[A-Za-z0-9_-]{11}$/.test(v)) return v;
         const parts = url.pathname.split('/').filter(Boolean);
@@ -752,12 +771,456 @@
     toastTimer = setTimeout(() => el.classList.add('is-hidden'), 2800);
   }
 
+  // --- LocalStorage API Fallback for Static Hosting (Cloudflare Pages) ---
+  const localApiStore = (() => {
+    const PREFIX = 'doshe_v1_';
+    const mem = new Map();
+
+    function readJson(key, fallback) {
+      try {
+        const raw = window.localStorage ? window.localStorage.getItem(PREFIX + key) : mem.get(key);
+        return raw ? JSON.parse(raw) : fallback;
+      } catch (_) {
+        return mem.get(key) || fallback;
+      }
+    }
+
+    function writeJson(key, val) {
+      try {
+        if (window.localStorage) {
+          window.localStorage.setItem(PREFIX + key, JSON.stringify(val));
+        } else {
+          mem.set(key, JSON.stringify(val));
+        }
+      } catch (_) {
+        mem.set(key, JSON.stringify(val));
+      }
+    }
+
+    function nextId(table) {
+      const counters = readJson('counters', {});
+      const id = (Number(counters[table]) || 0) + 1;
+      counters[table] = id;
+      writeJson('counters', counters);
+      return id;
+    }
+
+    function computeTelemetry(sessions, notes, urges) {
+      const totalSessions = sessions.length;
+      const completedSessions = sessions.filter((s) => s.status === 'completed').length;
+      const abandonedSessions = sessions.filter((s) => s.status === 'abandoned').length;
+      const activeSessions = sessions.filter((s) => s.status === 'active').length;
+      const finished = sessions.filter((s) => s.status !== 'active');
+      const totalMinutes = Number(
+        finished.reduce((acc, s) => acc + (Number(s.actual_minutes) || 0), 0).toFixed(1)
+      );
+      const completedTargetMinutes = sessions
+        .filter((s) => s.status === 'completed')
+        .reduce((acc, s) => acc + (Number(s.target_minutes) || 0), 0);
+      const totalTabSwitches = sessions.reduce((acc, s) => acc + (Number(s.tab_switches) || 0), 0);
+      const totalBreaches = sessions.reduce((acc, s) => acc + (Number(s.breaches) || 0), 0);
+      const finishedCount = completedSessions + abandonedSessions;
+      const completionRate = finishedCount > 0 ? Math.round((completedSessions / finishedCount) * 100) : 0;
+
+      let focusIntegrityPct = 100;
+      if (finished.length > 0) {
+        const sumIntegrity = finished.reduce((acc, s) => {
+          const score = Math.max(0, 100 - (Number(s.tab_switches) || 0) * 5 - (Number(s.breaches) || 0) * 15);
+          return acc + score;
+        }, 0);
+        focusIntegrityPct = Math.max(0, Math.min(100, Math.round(sumIntegrity / finished.length)));
+      }
+
+      const uniqueVideos = new Set(notes.map((n) => n.video_id));
+      const urgesResisted = urges.filter((u) => u.outcome === 'resisted' || u.outcome === 'pivoted').length;
+
+      const cutoffMs = Date.now() - 6 * 86400000;
+      const dayBuckets = new Map();
+      for (const s of sessions) {
+        const ts = Date.parse(s.created_at || '');
+        if (!Number.isFinite(ts) || ts < cutoffMs) continue;
+        const day = String(s.created_at).slice(0, 10);
+        const cur = dayBuckets.get(day) || { day, minutes: 0, sessions: 0 };
+        cur.minutes = Number((cur.minutes + (Number(s.actual_minutes) || 0)).toFixed(1));
+        cur.sessions += 1;
+        dayBuckets.set(day, cur);
+      }
+
+      return {
+        total_deep_focus_minutes: totalMinutes,
+        completed_target_minutes: completedTargetMinutes,
+        total_sessions: totalSessions,
+        completed_sessions: completedSessions,
+        abandoned_sessions: abandonedSessions,
+        active_sessions: activeSessions,
+        intent_completion_rate: completionRate,
+        total_tab_switches: totalTabSwitches,
+        total_breaches: totalBreaches,
+        focus_integrity_pct: focusIntegrityPct,
+        urges_resisted: urgesResisted,
+        total_urges: urges.length,
+        total_notes: notes.length,
+        total_videos: uniqueVideos.size,
+        daily_cadence: Array.from(dayBuckets.values()).sort((a, b) => a.day.localeCompare(b.day))
+      };
+    }
+
+    function runOfflineCoach(body) {
+      const start = performance.now();
+      const mode = ['summary', 'quiz', 'study_pack'].includes(body.mode) ? body.mode : 'study_pack';
+      const title = String(body.video_title || (body.video_id ? `Study Stream (${body.video_id})` : 'Study Session')).trim();
+      const rawNotes = Array.isArray(body.notes) ? body.notes : [];
+      const concepts = rawNotes.slice(0, 8).map((n, idx) => {
+        const sec = Math.max(0, Math.floor(Number(n.timestamp_sec) || 0));
+        const clean = String(n.note_text || '').replace(/[`*_#>-]/g, ' ').replace(/\s+/g, ' ').trim();
+        const def = clean.match(/^([^:=->]{2,40})\s*(?::|->|=)\s+(.{4,})$/);
+        const term = def ? def[1].trim() : (clean.split(/\s+/)[0] || `Concept ${idx + 1}`);
+        const context = def ? def[2].trim() : clean;
+        return {
+          term,
+          context: context || 'Captured study anchor.',
+          timestamp_sec: sec,
+          timestamp_label: formatSec(sec)
+        };
+      });
+
+      const includeSummary = mode === 'summary' || mode === 'study_pack';
+      const includeQuiz = mode === 'quiz' || mode === 'study_pack';
+
+      const summary = includeSummary
+        ? {
+            headline: title,
+            executive_brief: concepts.length
+              ? `Synthesized ${concepts.length} timestamped concept${concepts.length === 1 ? '' : 's'} from "${title}". Review active-recall checkpoints before closing the session.`
+              : `No timestamped notes captured yet for "${title}". Anchor key ideas as you watch to synthesize study briefs.`,
+            key_takeaways: concepts.length
+              ? concepts.slice(0, 5).map((c) => `[${c.timestamp_label}] ${c.term}: ${c.context.slice(0, 140)}`)
+              : ['Capture at least one timestamped note to unlock synthesized takeaways.'],
+            concept_map: concepts,
+            action_items: concepts.length
+              ? [
+                  `Revisit ${concepts[0].term} (@ ${concepts[0].timestamp_label}) and explain it aloud without notes.`,
+                  'Complete the Active Recall Quiz below and export your Markdown vault.'
+                ]
+              : ['Start playback clock and capture your first timestamped note.']
+          }
+        : null;
+
+      const quiz = includeQuiz && concepts.length
+        ? concepts.slice(0, 5).map((c, idx) => {
+            const distractors = [
+              'An unrelated UI layout preference with no runtime impact',
+              'A deprecated browser cookie attribute ignored in strict mode',
+              'A purely visual color token with zero behavioral effect'
+            ];
+            const options = [c.context.slice(0, 120), ...distractors];
+            const ansIdx = idx % 4;
+            if (ansIdx !== 0) {
+              const tmp = options[0];
+              options[0] = options[ansIdx];
+              options[ansIdx] = tmp;
+            }
+            return {
+              id: `q-${idx + 1}`,
+              timestamp_sec: c.timestamp_sec,
+              timestamp_label: c.timestamp_label,
+              prompt: `In "${title}", what best captures "${c.term}" (@ ${c.timestamp_label})?`,
+              options,
+              answer_index: ansIdx,
+              explanation: `Grounded in your @ ${c.timestamp_label} note: ${c.context}`
+            };
+          })
+        : [];
+
+      return {
+        api_version: 'v1',
+        engine: 'doshe-client-offline-v1',
+        latency_ms: Math.max(1, Math.round(performance.now() - start)),
+        summary,
+        quiz
+      };
+    }
+
+    function request(url, options = {}) {
+      const method = String(options.method || 'GET').toUpperCase();
+      const parsedUrl = new URL(url, window.location.origin);
+      const pathname = parsedUrl.pathname;
+      const body = options.body ? JSON.parse(options.body) : {};
+      const now = new Date().toISOString();
+
+      if (pathname === '/api/health' && method === 'GET') {
+        return { ok: true, service: 'doshe', storage: 'localStorage', timestamp: now };
+      }
+
+      if (pathname === '/api/sessions') {
+        const sessions = readJson('sessions', []);
+        const notes = readJson('notes', []);
+        const urges = readJson('urges', []);
+        if (method === 'GET') {
+          const limit = Number.parseInt(parsedUrl.searchParams.get('limit') || '60', 10) || 60;
+          const sorted = [...sessions].sort((a, b) => b.id - a.id).slice(0, limit);
+          return { sessions: sorted, telemetry: computeTelemetry(sessions, notes, urges) };
+        }
+        if (method === 'POST') {
+          const intention = String(body.intention || '').trim();
+          if (!intention) throw new Error('intention is required.');
+          const session = {
+            id: nextId('sessions'),
+            intention,
+            target_minutes: Number(body.target_minutes) || 25,
+            actual_minutes: Number(body.actual_minutes) || 0,
+            status: body.status || 'active',
+            reflection: String(body.reflection || '').trim(),
+            tab_switches: Number(body.tab_switches) || 0,
+            strict_mode: Boolean(body.strict_mode),
+            breaches: Number(body.breaches) || 0,
+            task_id: body.task_id ? Number(body.task_id) : null,
+            created_at: now,
+            updated_at: now
+          };
+          sessions.push(session);
+          writeJson('sessions', sessions);
+          return { session };
+        }
+      }
+
+      const sessMatch = pathname.match(/^\/api\/sessions\/(\d+)$/);
+      if (sessMatch && method === 'PATCH') {
+        const id = Number(sessMatch[1]);
+        const sessions = readJson('sessions', []);
+        const idx = sessions.findIndex((s) => s.id === id);
+        if (idx === -1) throw new Error('Session not found.');
+        const prev = sessions[idx];
+        const nextStatus = body.status !== undefined ? body.status : prev.status;
+        const updated = {
+          ...prev,
+          ...(body.intention !== undefined ? { intention: String(body.intention).trim() } : {}),
+          ...(body.target_minutes !== undefined ? { target_minutes: Number(body.target_minutes) } : {}),
+          ...(body.actual_minutes !== undefined ? { actual_minutes: Number(Number(body.actual_minutes).toFixed(1)) } : {}),
+          ...(body.status !== undefined ? { status: nextStatus } : {}),
+          ...(body.reflection !== undefined ? { reflection: String(body.reflection).trim() } : {}),
+          ...(body.tab_switches !== undefined ? { tab_switches: Number(body.tab_switches) } : {}),
+          ...(body.breaches !== undefined ? { breaches: Number(body.breaches) } : {}),
+          updated_at: now
+        };
+        if (prev.status !== 'completed' && nextStatus === 'completed' && updated.task_id) {
+          const tasks = readJson('tasks', []);
+          const tIdx = tasks.findIndex((t) => t.id === updated.task_id);
+          if (tIdx !== -1) {
+            tasks[tIdx] = {
+              ...tasks[tIdx],
+              completed_sprints: (Number(tasks[tIdx].completed_sprints) || 0) + 1
+            };
+            writeJson('tasks', tasks);
+          }
+        }
+        sessions[idx] = updated;
+        writeJson('sessions', sessions);
+        return { session: updated };
+      }
+
+      if (pathname === '/api/notes') {
+        const notes = readJson('notes', []);
+        if (method === 'GET') {
+          const vid = parsedUrl.searchParams.get('video_id');
+          const filtered = vid ? notes.filter((n) => n.video_id === vid) : notes;
+          const sorted = [...filtered].sort((a, b) =>
+            vid ? a.timestamp_sec - b.timestamp_sec || a.id - b.id : b.id - a.id
+          );
+          return { notes: sorted };
+        }
+        if (method === 'POST') {
+          const noteText = String(body.note_text || '').trim();
+          const videoId = String(body.video_id || '').trim();
+          if (!videoId || !noteText) throw new Error('video_id and note_text are required.');
+          const note = {
+            id: nextId('notes'),
+            video_id: videoId,
+            video_title: String(body.video_title || `Study Stream (${videoId})`).trim(),
+            timestamp_sec: Math.max(0, Math.floor(Number(body.timestamp_sec) || 0)),
+            note_text: noteText,
+            created_at: now
+          };
+          notes.push(note);
+          writeJson('notes', notes);
+          return { note };
+        }
+      }
+
+      const noteMatch = pathname.match(/^\/api\/notes\/(\d+)$/);
+      if (noteMatch && method === 'DELETE') {
+        const id = Number(noteMatch[1]);
+        const notes = readJson('notes', []);
+        writeJson('notes', notes.filter((n) => n.id !== id));
+        return { deleted: true, id };
+      }
+
+      if (pathname === '/api/queue') {
+        const queue = readJson('queue', []);
+        if (method === 'GET') {
+          const sorted = [...queue].sort((a, b) => (a.completed - b.completed) || (b.id - a.id));
+          return { queue: sorted };
+        }
+        if (method === 'POST') {
+          const vid = extractYouTubeId(body.video_id || body.url || '');
+          if (!vid) throw new Error('Valid YouTube URL or 11-character video_id is required.');
+          const item = {
+            id: nextId('queue'),
+            video_id: vid,
+            video_title: String(body.video_title || `Study Stream (${vid})`).trim(),
+            author_name: String(body.author_name || '').trim(),
+            url: String(body.url || `https://www.youtube.com/watch?v=${vid}`).trim(),
+            completed: 0,
+            created_at: now
+          };
+          queue.push(item);
+          writeJson('queue', queue);
+          return { item };
+        }
+      }
+
+      const queueMatch = pathname.match(/^\/api\/queue\/(\d+)$/);
+      if (queueMatch) {
+        const id = Number(queueMatch[1]);
+        const queue = readJson('queue', []);
+        if (method === 'PATCH') {
+          const idx = queue.findIndex((q) => q.id === id);
+          if (idx === -1) throw new Error('Queue item not found.');
+          queue[idx] = {
+            ...queue[idx],
+            ...(body.completed !== undefined ? { completed: body.completed ? 1 : 0 } : {}),
+            ...(body.video_title !== undefined ? { video_title: String(body.video_title).trim() } : {}),
+            ...(body.author_name !== undefined ? { author_name: String(body.author_name).trim() } : {})
+          };
+          writeJson('queue', queue);
+          return { item: queue[idx] };
+        }
+        if (method === 'DELETE') {
+          writeJson('queue', queue.filter((q) => q.id !== id));
+          return { deleted: true, id };
+        }
+      }
+
+      if (pathname === '/api/urges') {
+        const urges = readJson('urges', []);
+        if (method === 'GET') {
+          return { urges: [...urges].sort((a, b) => b.id - a.id) };
+        }
+        if (method === 'POST') {
+          const urge = {
+            id: nextId('urges'),
+            trigger_source: String(body.trigger_source || 'Feed Impulse').trim(),
+            diversion_mode: String(body.diversion_mode || 'breath').trim(),
+            cooldown_seconds: Number(body.cooldown_seconds) || 15,
+            outcome: String(body.outcome || 'resisted').trim(),
+            note: String(body.note || '').trim(),
+            created_at: now
+          };
+          urges.push(urge);
+          writeJson('urges', urges);
+          return { urge };
+        }
+      }
+
+      if (pathname === '/api/tasks') {
+        const tasks = readJson('tasks', []);
+        if (method === 'GET') {
+          const sorted = [...tasks].sort(
+            (a, b) => ((a.status === 'done') - (b.status === 'done')) || (b.is_top3 - a.is_top3) || (b.id - a.id)
+          );
+          return { tasks: sorted };
+        }
+        if (method === 'POST') {
+          const title = String(body.title || '').trim();
+          if (!title) throw new Error('Task title is required.');
+          const wantsTop3 = Boolean(body.is_top3);
+          const activeTop3 = tasks.filter((t) => t.is_top3 && t.status === 'todo').length;
+          if (wantsTop3 && activeTop3 >= 3) {
+            throw new Error('Daily Top-3 is full (max 3 active tasks). Unpin one first.');
+          }
+          const task = {
+            id: nextId('tasks'),
+            title,
+            tag: ['Study', 'Build', 'Personal'].includes(body.tag) ? body.tag : 'Study',
+            est_sprints: Math.max(1, Math.min(10, Number(body.est_sprints) || 1)),
+            completed_sprints: 0,
+            is_top3: wantsTop3 ? 1 : 0,
+            status: 'todo',
+            created_at: now
+          };
+          tasks.push(task);
+          writeJson('tasks', tasks);
+          return { task };
+        }
+      }
+
+      const taskMatch = pathname.match(/^\/api\/tasks\/(\d+)$/);
+      if (taskMatch) {
+        const id = Number(taskMatch[1]);
+        const tasks = readJson('tasks', []);
+        if (method === 'PATCH') {
+          const idx = tasks.findIndex((t) => t.id === id);
+          if (idx === -1) throw new Error('Task not found.');
+          const prev = tasks[idx];
+          const nextStatus = body.status !== undefined ? body.status : prev.status;
+          const nextTop3 = body.is_top3 !== undefined ? (body.is_top3 ? 1 : 0) : prev.is_top3;
+          if (nextTop3 && nextStatus === 'todo' && !(prev.is_top3 && prev.status === 'todo')) {
+            const activeTop3 = tasks.filter((t) => t.id !== id && t.is_top3 && t.status === 'todo').length;
+            if (activeTop3 >= 3) {
+              throw new Error('Daily Top-3 is full (max 3 active tasks). Unpin one first.');
+            }
+          }
+          tasks[idx] = {
+            ...prev,
+            ...(body.title !== undefined ? { title: String(body.title).trim() } : {}),
+            ...(body.tag !== undefined ? { tag: body.tag } : {}),
+            ...(body.est_sprints !== undefined ? { est_sprints: Number(body.est_sprints) } : {}),
+            ...(body.completed_sprints !== undefined ? { completed_sprints: Number(body.completed_sprints) } : {}),
+            is_top3: nextTop3,
+            status: nextStatus
+          };
+          writeJson('tasks', tasks);
+          return { task: tasks[idx] };
+        }
+        if (method === 'DELETE') {
+          writeJson('tasks', tasks.filter((t) => t.id !== id));
+          return { deleted: true, id };
+        }
+      }
+
+      if (pathname === '/api/coach' && method === 'POST') {
+        return runOfflineCoach(body);
+      }
+
+      return {};
+    }
+
+    return { request };
+  })();
+
   async function api(url, options = {}) {
+    if (state.staticApiMode) {
+      return localApiStore.request(url, options);
+    }
+
     const { headers, ...rest } = options;
-    const res = await fetch(url, {
-      ...rest,
-      headers: { 'Content-Type': 'application/json', ...(headers || {}) }
-    });
+    let res;
+    try {
+      res = await fetch(url, {
+        ...rest,
+        headers: { 'Content-Type': 'application/json', ...(headers || {}) }
+      });
+    } catch (_) {
+      state.staticApiMode = true;
+      return localApiStore.request(url, options);
+    }
+
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      state.staticApiMode = true;
+      return localApiStore.request(url, options);
+    }
+
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       const msg = data.error?.message || data.error || `Request failed (${res.status})`;
@@ -926,12 +1389,43 @@
       tab_switches: state.sprintTabSwitches,
       breaches: state.sprintBreaches
     });
+    if (state.staticApiMode) {
+      try {
+        localApiStore.request(`/api/sessions/${state.currentSession.id}`, {
+          method: 'PATCH',
+          body: payload
+        });
+      } catch (_) {
+        // ignore
+      }
+      return;
+    }
     fetch(`/api/sessions/${state.currentSession.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: payload,
       keepalive
-    }).catch(() => {});
+    })
+      .then((res) => {
+        if (!(res.headers.get('content-type') || '').includes('application/json')) {
+          state.staticApiMode = true;
+          localApiStore.request(`/api/sessions/${state.currentSession.id}`, {
+            method: 'PATCH',
+            body: payload
+          });
+        }
+      })
+      .catch(() => {
+        state.staticApiMode = true;
+        try {
+          localApiStore.request(`/api/sessions/${state.currentSession.id}`, {
+            method: 'PATCH',
+            body: payload
+          });
+        } catch (_) {
+          // ignore
+        }
+      });
   }
 
   function handleFocusLoss(reason) {
@@ -1082,13 +1576,11 @@
     }
   }
 
-  async function fetchYouTubeOEmbed(videoId, rawUrl) {
-    const canonicalUrl = rawUrl && rawUrl.startsWith('http')
-      ? rawUrl
-      : `https://www.youtube.com/watch?v=${videoId}`;
+  async function fetchYouTubeOEmbed(videoId) {
+    const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`;
     const endpoint = `https://www.youtube.com/oembed?url=${encodeURIComponent(canonicalUrl)}&format=json`;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2500);
+    const timer = setTimeout(() => controller.abort(), 4500);
     try {
       const res = await fetch(endpoint, { signal: controller.signal });
       if (!res.ok) return null;
@@ -1104,23 +1596,49 @@
     }
   }
 
-  async function loadFocusTubeStream(rawUrlOrId, customTitle = '', customAuthor = '') {
+  function showYtError(msg) {
+    const el = $('yt-error');
+    if (!el) return;
+    if (msg) {
+      el.textContent = msg;
+      el.classList.remove('is-hidden');
+    } else {
+      el.textContent = '';
+      el.classList.add('is-hidden');
+    }
+  }
+
+  async function loadFocusTubeStream(rawUrlOrId, customTitle = '', customAuthor = '', options = {}) {
     const id = extractYouTubeId(rawUrlOrId);
     if (!id) {
-      showToast('Enter a valid YouTube URL or 11-character video ID.');
+      const errMsg = 'Enter a valid YouTube URL (youtube.com / youtu.be) or 11-character Video ID.';
+      showYtError(errMsg);
+      showToast(errMsg);
       return;
     }
 
+    showYtError('');
+    const isNewVideo = id !== state.videoId;
     const explicitTitle = customTitle.trim();
     state.videoId = id;
     state.videoTitle = explicitTitle || `Study Stream (${id})`;
     state.videoAuthor = customAuthor.trim();
+    state.autoFilledTitleVideoId = options.manualTitle ? '' : id;
 
     $('yt-url-input').value = rawUrlOrId;
     $('yt-title-input').value = explicitTitle ? state.videoTitle : '';
     $('active-video-title').textContent = state.videoTitle;
     $('active-video-author').textContent = state.videoAuthor ? `by ${state.videoAuthor}` : '';
     $('active-video-id').textContent = id;
+
+    if (isNewVideo && $('coach-output')) {
+      $('coach-meta-badge').textContent = 'OFFLINE-READY (<120ms)';
+      $('coach-output').innerHTML = `
+        <div class="coach-empty">
+          Capture one or more timestamped notes above, then click <strong>Generate Study Pack</strong> to synthesize takeaways, a clickable concept map, and an active-recall quiz.
+        </div>
+      `;
+    }
 
     const originParam = encodeURIComponent(window.location.origin);
     const src = `https://www.youtube-nocookie.com/embed/${id}?rel=0&modestbranding=1&iv_load_policy=3&enablejsapi=1&origin=${originParam}`;
@@ -1136,11 +1654,12 @@
 
     await refreshVideoNotes();
 
-    if (!explicitTitle) {
-      const meta = await fetchYouTubeOEmbed(id, rawUrlOrId);
+    if (!options.manualTitle) {
+      const meta = await fetchYouTubeOEmbed(id);
       if (meta && state.videoId === id) {
         if (meta.title) {
           state.videoTitle = meta.title;
+          state.autoFilledTitleVideoId = id;
           $('yt-title-input').value = meta.title;
           $('active-video-title').textContent = meta.title;
         }
@@ -1225,7 +1744,7 @@
     let title = $('yt-title-input').value.trim() || (id === state.videoId ? state.videoTitle : '');
     let author = id === state.videoId ? state.videoAuthor : '';
     if (!title || title === `Study Stream (${id})`) {
-      const meta = await fetchYouTubeOEmbed(id, rawInput);
+      const meta = await fetchYouTubeOEmbed(id);
       if (meta) {
         if (meta.title) {
           title = meta.title;
@@ -1307,7 +1826,7 @@
     if (!state.videoId) return;
     const data = await api(`/api/notes?video_id=${encodeURIComponent(state.videoId)}`);
     state.notesForVideo = data.notes || [];
-    if (state.notesForVideo.length > 0 && !$('yt-title-input').value.trim()) {
+    if (state.notesForVideo.length > 0 && !$('yt-title-input').value.trim() && !state.autoFilledTitleVideoId) {
       state.videoTitle = state.notesForVideo[0].video_title;
       $('active-video-title').textContent = state.videoTitle;
     }
@@ -2199,9 +2718,27 @@
         renderTopicLauncher(q);
       }
     });
+    $('yt-url-input').addEventListener('input', () => {
+      showYtError('');
+      const nextId = extractYouTubeId($('yt-url-input').value);
+      if (
+        state.autoFilledTitleVideoId &&
+        nextId !== state.autoFilledTitleVideoId &&
+        $('yt-title-input').value.trim() === state.videoTitle
+      ) {
+        $('yt-title-input').value = '';
+      }
+    });
     $('yt-load-form').addEventListener('submit', (e) => {
       e.preventDefault();
-      loadFocusTubeStream($('yt-url-input').value, $('yt-title-input').value);
+      const rawUrl = $('yt-url-input').value;
+      const nextId = extractYouTubeId(rawUrl);
+      const rawTitle = $('yt-title-input').value.trim();
+      const isStalePreviousTitle = nextId && nextId !== state.videoId && rawTitle && rawTitle === state.videoTitle;
+      const isAutoFilledSame = nextId && nextId === state.autoFilledTitleVideoId && rawTitle === state.videoTitle;
+      if (isStalePreviousTitle) $('yt-title-input').value = '';
+      const explicitManual = Boolean(rawTitle && !isStalePreviousTitle && !isAutoFilledSame);
+      loadFocusTubeStream(rawUrl, explicitManual ? rawTitle : '', '', { manualTitle: explicitManual });
     });
     $('yt-queue-add-btn').addEventListener('click', addCurrentInputToQueue);
     $('queue-next-btn').addEventListener('click', () => {
@@ -2627,12 +3164,15 @@
   }
 
   // --- Bootstrap ---
-  bindEvents();
-  updateHalo('micro-halo-circle', 1);
-  updateHalo('sprint-halo-circle', 1);
-  renderTopicLauncher();
-  checkHealth();
-  loadTelemetryAndVault();
-  refreshStudyQueue();
-  refreshTasks();
+  (async function bootstrap() {
+    bindEvents();
+    audioEngine.setVolumePct(state.audioVolumePct);
+    updateHalo('micro-halo-circle', 1);
+    updateHalo('sprint-halo-circle', 1);
+    renderTopicLauncher();
+    await checkHealth();
+    loadTelemetryAndVault();
+    refreshStudyQueue();
+    refreshTasks();
+  })();
 })();

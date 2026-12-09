@@ -55,8 +55,8 @@
             <option value="drone">Drone</option>
           </select>
           <label class="topbar-vol-wrap" title="Soundscape Volume (0%–100%)">
-            <input type="range" id="topbar-audio-volume" class="audio-slider-compact" min="0" max="100" step="1" value="35" aria-label="Soundscape Volume" />
-            <span class="mono topbar-vol-label" id="topbar-audio-pct">35%</span>
+            <input type="range" id="topbar-audio-volume" class="audio-slider-compact" min="0" max="100" step="1" value="28" aria-label="Soundscape Volume" />
+            <span class="mono topbar-vol-label" id="topbar-audio-pct">28%</span>
           </label>
         </div>
         <button class="cmd-trigger" id="open-cmd-palette" title="Open Command Palette (Ctrl+K)">
@@ -250,7 +250,7 @@
               </div>
               <label class="gain-control" title="Noise Volume">
                 <span class="mono">VOL</span>
-                <input type="range" id="noise-volume" min="0" max="100" step="1" value="35" />
+                <input type="range" id="noise-volume" min="0" max="100" step="1" value="28" />
               </label>
             </div>
 
@@ -404,6 +404,7 @@
               <button type="button" class="btn-ghost" id="yt-queue-add-btn" title="Add stream to persistent Study Queue">+ Queue</button>
             </div>
           </form>
+          <div class="hint-text mono is-hidden" id="yt-error" role="alert" style="margin-top:8px;"></div>
           <div class="recent-streams-bar" id="recent-streams-bar"></div>
 
           <!-- In-App Quick-Topic & Curated CS/AI/VTU Lecture Launcher -->
