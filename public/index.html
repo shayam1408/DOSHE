@@ -32,6 +32,10 @@
           <span class="nav-index">03</span>
           <span>Telemetry</span>
         </button>
+        <button class="nav-tab" data-view="studydeck" id="nav-studydeck">
+          <span class="nav-index">04</span>
+          <span>Study Deck</span>
+        </button>
       </nav>
 
       <!-- Persistent Mini-Sprint HUD (visible outside 01 Focus Gate while active/paused) -->
@@ -173,10 +177,36 @@
           <div class="focus-stage-container">
           <!-- Stage 1: Intent Barrier Gate -->
           <div class="hud-card gate-card is-visible" id="stage-gate">
-            <div class="stage-eyebrow">
-              <span class="mono-pill">GATE // 01</span>
-              <span>ANTI-DOOMSCROLL INTENTION BARRIER</span>
+            <div class="stage-eyebrow gate-eyebrow">
+              <div class="stage-eyebrow-left">
+                <span class="mono-pill">GATE // 01</span>
+                <span>ANTI-DOOMSCROLL INTENTION BARRIER</span>
+              </div>
+              <div class="target-date-wrap" id="target-date-wrap">
+                <button type="button" class="target-date-btn mono" id="target-date-btn" title="Set optional target deadline">+ Set Target Date</button>
+                <button type="button" class="target-date-clear-btn is-hidden" id="target-date-clear-inline" title="Clear target date">&times;</button>
+              </div>
             </div>
+
+            <form id="target-date-editor" class="target-date-editor is-hidden" novalidate>
+              <input
+                type="text"
+                id="target-label-input"
+                class="hud-input target-label-input"
+                maxlength="32"
+                placeholder="Label (e.g., Finals, Launch Day)"
+                autocomplete="off"
+              />
+              <input
+                type="datetime-local"
+                id="target-datetime-input"
+                class="hud-input target-dt-input mono"
+                aria-label="Target date and time"
+              />
+              <button type="submit" class="btn-primary btn-sm">Save Target</button>
+              <button type="button" class="btn-ghost btn-sm" id="target-cancel-btn">Cancel</button>
+              <div class="hint-text mono is-hidden" id="target-date-error" role="alert"></div>
+            </form>
             <h1 class="gate-title">Define a singular cognitive objective.</h1>
             <p class="gate-subtitle">
               Unstructured feeds thrive on ambiguity. State exactly what you will build, read, or solve before the clock starts.
@@ -689,6 +719,116 @@
               <button type="button" class="btn-ghost btn-sm" id="export-all-notes-btn">Download All (.md)</button>
             </div>
             <div class="vault-notes-list" id="vault-notes-list"></div>
+          </div>
+        </div>
+
+        <!-- 1-Click Data Backup & Restore -->
+        <div class="hud-card backup-card">
+          <div class="backup-strip">
+            <div>
+              <span class="mono-pill accent">VAULT // PORTABILITY</span>
+              <h2 class="pane-title" style="margin-top:6px;">Vault Backup &amp; Restore (.json)</h2>
+              <p class="backup-sub">Export all local tasks, sessions, notes, queue, urges, pinned sites, target date, and audio settings to a private JSON snapshot.</p>
+            </div>
+            <div class="backup-actions">
+              <button type="button" class="btn-primary btn-sm" id="export-backup-btn">Export Backup (.json)</button>
+              <label class="btn-ghost btn-sm backup-import-label" for="import-backup-input">Import Backup (.json)</label>
+              <input type="file" id="import-backup-input" accept=".json,application/json" class="is-hidden" />
+            </div>
+          </div>
+          <div class="hint-text mono is-hidden" id="backup-status-msg" role="status" style="margin-top:10px;"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: STUDY DECK (LOCAL HTML/PDF READER + PINNED SITES) -->
+      <section class="view-panel" id="view-studydeck" aria-labelledby="nav-studydeck">
+        <div class="study-deck-controls-grid">
+          <!-- Left: Local HTML / PDF File Reader -->
+          <div class="hud-card study-loader-card">
+            <div class="pane-header" style="margin-bottom:10px;">
+              <div>
+                <span class="mono-pill accent">STUDY DECK // 04</span>
+                <h2 class="pane-title">Open Local File (.html / .pdf)</h2>
+              </div>
+            </div>
+            <div class="study-dropzone" id="study-file-dropzone" tabindex="0" role="button" aria-label="Drop HTML or PDF file here or click to browse">
+              <input type="file" id="study-file-input" accept=".html,.htm,.pdf,text/html,application/pdf" class="is-hidden" />
+              <div class="study-dropzone-text">
+                <strong>Drop a local <code>.html</code> or <code>.pdf</code> file here</strong>
+                <span class="mono note-time-meta">Rendered locally in your browser — never uploaded</span>
+              </div>
+              <button type="button" class="btn-ghost btn-sm" id="study-file-browse-btn">Choose File</button>
+            </div>
+            <div class="hint-text mono is-hidden" id="study-file-error" role="alert" style="margin-top:8px;"></div>
+          </div>
+
+          <!-- Right: Embed & Pin Live Study Site URL -->
+          <div class="hud-card study-loader-card">
+            <div class="pane-header" style="margin-bottom:10px;">
+              <div>
+                <span class="mono-pill">PINNED // STUDY SITES</span>
+                <h2 class="pane-title">Embed / Pin Study Site URL</h2>
+              </div>
+            </div>
+            <form id="study-pin-form" class="study-pin-form" novalidate>
+              <input
+                type="url"
+                id="study-url-input"
+                class="hud-input"
+                placeholder="Paste live https:// study URL (docs, textbook, notes)"
+                autocomplete="off"
+              />
+              <input
+                type="text"
+                id="study-label-input"
+                class="hud-input study-label-input"
+                maxlength="48"
+                placeholder="Label (optional)"
+                autocomplete="off"
+              />
+              <div class="study-pin-btns">
+                <button type="submit" class="btn-primary btn-sm">Load URL</button>
+                <button type="button" class="btn-ghost btn-sm" id="study-pin-add-btn">+ Pin</button>
+              </div>
+            </form>
+            <div class="hint-text mono is-hidden" id="study-url-error" role="alert" style="margin-top:6px;"></div>
+            <p class="study-embed-note mono">Note: Some external sites block iframe embedding via X-Frame-Options — use "Open in New Tab" if blank.</p>
+            <div class="study-pinned-list" id="study-pinned-list">
+              <div class="empty-notes-state">No pinned study sites yet.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Active Reader Viewport -->
+        <div class="hud-card study-viewer-card" id="study-viewer-card">
+          <div class="study-viewer-toolbar">
+            <div class="study-viewer-meta">
+              <span class="mono-pill" id="study-viewer-kind">IDLE</span>
+              <span class="study-viewer-title" id="study-viewer-title">No document or site loaded</span>
+            </div>
+            <div class="study-viewer-actions">
+              <a
+                id="study-external-link"
+                class="btn-ghost btn-sm is-hidden"
+                href="#"
+                target="_blank"
+                rel="noopener noreferrer"
+              >Open in New Tab</a>
+              <button type="button" class="btn-ghost btn-sm is-hidden" id="study-fullscreen-btn">Fullscreen Reader</button>
+              <button type="button" class="btn-danger-ghost btn-sm is-hidden" id="study-close-btn">Close File</button>
+            </div>
+          </div>
+
+          <div class="study-deck-frame-wrap" id="study-deck-frame-wrap">
+            <div class="study-deck-empty" id="study-deck-empty">
+              <div class="empty-sigil mono">[ STUDY DECK READY ]</div>
+              <p>Open a local <code>.html</code> page or <code>.pdf</code> document above, or load a pinned reference URL inside DOSHE without leaving focus lock.</p>
+            </div>
+            <iframe
+              id="study-deck-iframe"
+              class="study-deck-iframe is-hidden"
+              title="Study Deck Embedded Reader"
+            ></iframe>
           </div>
         </div>
       </section>

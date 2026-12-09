@@ -63,7 +63,12 @@
     sessionFilter: 'all',
 
     // Command palette
-    cmdSelectedIndex: 0
+    cmdSelectedIndex: 0,
+
+    // Study Deck state
+    studyBlobUrl: '',
+    studyActiveSource: null,
+    pinnedSites: []
   };
 
   // --- Web Audio API Procedural Soundscapes & Binaural Engine (Zero External MP3s) ---
@@ -332,7 +337,7 @@
       this.extraNodes.push(toneLp);
     },
 
-    setVolumePct(pct) {
+    setVolumePct(pct, persist = true) {
       const clamped = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
       state.audioVolumePct = clamped;
       state.audioVolume = clamped === 0 ? 0.0001 : (clamped / 100) * 0.25;
@@ -343,6 +348,10 @@
 
       if (this.gainNode && this.ctx) {
         this.gainNode.gain.setTargetAtTime(state.audioVolume, this.ctx.currentTime, 0.05);
+      }
+      if (persist && typeof localApiStore !== 'undefined') {
+        const cur = localApiStore.readJson('prefs', {});
+        localApiStore.writeJson('prefs', { ...cur, audioVolumePct: clamped, canvasTheme: state.canvasTheme });
       }
     },
 
@@ -450,6 +459,10 @@
 
     setTheme(theme) {
       state.canvasTheme = theme;
+      if (typeof localApiStore !== 'undefined') {
+        const cur = localApiStore.readJson('prefs', {});
+        localApiStore.writeJson('prefs', { ...cur, audioVolumePct: state.audioVolumePct, canvasTheme: theme });
+      }
       document.querySelectorAll('[data-canvas-theme]').forEach((btn) => {
         btn.classList.toggle('is-active', btn.dataset.canvasTheme === theme);
       });
@@ -1207,7 +1220,60 @@
       return {};
     }
 
-    return { request };
+    function exportAllData() {
+      return {
+        sessions: readJson('sessions', []),
+        tasks: readJson('tasks', []),
+        notes: readJson('notes', []),
+        queue: readJson('queue', []),
+        urges: readJson('urges', []),
+        pinned_sites: readJson('pinned_sites', []),
+        target_date: readJson('target_date', null),
+        preferences: readJson('prefs', {
+          audioVolumePct: state.audioVolumePct,
+          canvasTheme: state.canvasTheme
+        })
+      };
+    }
+
+    function importAllData(data) {
+      const sessions = Array.isArray(data.sessions) ? data.sessions : [];
+      const tasks = Array.isArray(data.tasks) ? data.tasks : [];
+      const notes = Array.isArray(data.notes) ? data.notes : [];
+      const queue = Array.isArray(data.queue) ? data.queue : [];
+      const urges = Array.isArray(data.urges) ? data.urges : [];
+      const pinnedSites = Array.isArray(data.pinned_sites) ? data.pinned_sites : [];
+      const targetDate = data.target_date && typeof data.target_date === 'object' ? data.target_date : null;
+      const prefs = data.preferences && typeof data.preferences === 'object' ? data.preferences : null;
+
+      writeJson('sessions', sessions);
+      writeJson('tasks', tasks);
+      writeJson('notes', notes);
+      writeJson('queue', queue);
+      writeJson('urges', urges);
+      writeJson('pinned_sites', pinnedSites);
+      if (targetDate && targetDate.label && targetDate.targetIso) {
+        writeJson('target_date', targetDate);
+      } else {
+        try {
+          window.localStorage?.removeItem(PREFIX + 'target_date');
+        } catch (_) {
+          // ignore
+        }
+      }
+      if (prefs) writeJson('prefs', prefs);
+
+      const maxId = (arr) => arr.reduce((m, r) => Math.max(m, Number(r?.id) || 0), 0);
+      writeJson('counters', {
+        sessions: maxId(sessions),
+        tasks: maxId(tasks),
+        notes: maxId(notes),
+        queue: maxId(queue),
+        urges: maxId(urges)
+      });
+    }
+
+    return { request, readJson, writeJson, exportAllData, importAllData };
   })();
 
   async function api(url, options = {}) {
@@ -2220,6 +2286,7 @@
       { id: 'view-focus', label: 'Go to [01] Focus Gate', category: 'VIEW', run: () => switchView('focus') },
       { id: 'view-focustube', label: 'Go to [02] FocusTube Study Workspace', category: 'VIEW', run: () => switchView('focustube') },
       { id: 'view-telemetry', label: 'Go to [03] Telemetry & History', category: 'VIEW', run: () => switchView('telemetry') },
+      { id: 'view-studydeck', label: 'Go to [04] Study Deck (Reader & Pinned Sites)', category: 'VIEW', run: () => switchView('studydeck') },
       { id: 'urge-shield', label: 'Trigger Urge Shield (15s Anti-Doomscroll Cooldown)', category: 'SHIELD', run: () => openUrgeShield() },
       { id: 'spotify-drawer', label: 'Toggle Spotify Focus Embed Drawer', category: 'AUDIO', run: () => toggleSpotifyDrawer() },
       { id: 'audio-brown', label: 'Acoustic Shield: Brown Noise', category: 'AUDIO', run: () => audioEngine.setMode('brown') },
@@ -3150,7 +3217,11 @@
     // Tab-Switch, Window Blur & Strict Breach Telemetry across BOTH 2m Micro-Gate & Deep Focus Sprint
     const isEmbeddedIframeFocused = () => {
       const el = document.activeElement;
-      return Boolean(el && el.tagName === 'IFRAME' && ['yt-iframe', 'spotify-iframe', 'ytm-iframe'].includes(el.id));
+      return Boolean(
+        el &&
+          el.tagName === 'IFRAME' &&
+          ['yt-iframe', 'spotify-iframe', 'ytm-iframe', 'study-deck-iframe'].includes(el.id)
+      );
     };
 
     document.addEventListener('visibilitychange', () => {
@@ -3379,13 +3450,509 @@
     });
   }
 
+  // --- Pass 2: Custom Target Deadline Pill ---
+  function formatTargetRemaining(targetMs) {
+    const diff = targetMs - Date.now();
+    if (diff <= 0) return 'DUE NOW';
+    const totalMins = Math.floor(diff / 60000);
+    const days = Math.floor(totalMins / (60 * 24));
+    const hours = Math.floor((totalMins % (60 * 24)) / 60);
+    const mins = totalMins % 60;
+    if (days > 0) return `${days}d ${hours}h left`;
+    if (hours > 0) return `${hours}h ${mins}m left`;
+    return `${Math.max(1, mins)}m left`;
+  }
+
+  function renderTargetDatePill() {
+    const btn = $('target-date-btn');
+    const clearBtn = $('target-date-clear-inline');
+    if (!btn || !clearBtn) return;
+
+    const saved = localApiStore.readJson('target_date', null);
+    if (!saved || !saved.label || !saved.targetIso) {
+      btn.textContent = '+ Set Target Date';
+      btn.classList.remove('has-target');
+      btn.title = 'Set optional target deadline';
+      clearBtn.classList.add('is-hidden');
+      return;
+    }
+
+    const ms = Date.parse(saved.targetIso);
+    if (!Number.isFinite(ms)) {
+      btn.textContent = '+ Set Target Date';
+      btn.classList.remove('has-target');
+      clearBtn.classList.add('is-hidden');
+      return;
+    }
+
+    const rem = formatTargetRemaining(ms);
+    btn.textContent = `TARGET: ${saved.label.toUpperCase()} · ${rem}`;
+    btn.classList.add('has-target');
+    btn.title = 'Click to edit target deadline';
+    clearBtn.classList.remove('is-hidden');
+  }
+
+  function clearTargetDate() {
+    try {
+      window.localStorage?.removeItem('doshe_v1_target_date');
+    } catch (_) {
+      // ignore
+    }
+    localApiStore.writeJson('target_date', null);
+    $('target-date-editor')?.classList.add('is-hidden');
+    renderTargetDatePill();
+    showToast('Target deadline cleared.');
+  }
+
+  // --- Pass 2: 04 Study Deck (Local HTML/PDF Reader + Pinned URLs) ---
+  function revokeStudyBlob() {
+    if (state.studyBlobUrl) {
+      try {
+        URL.revokeObjectURL(state.studyBlobUrl);
+      } catch (_) {
+        // ignore
+      }
+      state.studyBlobUrl = '';
+    }
+  }
+
+  function showStudyViewer(kindLabel, titleText, iframeSrc, externalUrl = '') {
+    $('study-viewer-kind').textContent = kindLabel;
+    $('study-viewer-title').textContent = titleText;
+    const ext = $('study-external-link');
+    if (externalUrl) {
+      ext.href = externalUrl;
+      ext.classList.remove('is-hidden');
+    } else {
+      ext.href = '#';
+      ext.classList.add('is-hidden');
+    }
+    $('study-fullscreen-btn').classList.remove('is-hidden');
+    $('study-close-btn').classList.remove('is-hidden');
+    $('study-deck-empty').classList.add('is-hidden');
+    const iframe = $('study-deck-iframe');
+    iframe.src = iframeSrc;
+    iframe.classList.remove('is-hidden');
+  }
+
+  function closeStudyViewer() {
+    revokeStudyBlob();
+    state.studyActiveSource = null;
+    const iframe = $('study-deck-iframe');
+    if (iframe) {
+      iframe.src = 'about:blank';
+      iframe.classList.add('is-hidden');
+    }
+    $('study-deck-empty')?.classList.remove('is-hidden');
+    $('study-viewer-kind').textContent = 'IDLE';
+    $('study-viewer-title').textContent = 'No document or site loaded';
+    $('study-external-link')?.classList.add('is-hidden');
+    $('study-fullscreen-btn')?.classList.add('is-hidden');
+    $('study-close-btn')?.classList.add('is-hidden');
+    if ($('study-file-input')) $('study-file-input').value = '';
+  }
+
+  async function openStudyLocalFile(file) {
+    const errEl = $('study-file-error');
+    if (errEl) {
+      errEl.textContent = '';
+      errEl.classList.add('is-hidden');
+    }
+    if (!file) return;
+
+    const name = String(file.name || 'document');
+    const lower = name.toLowerCase();
+    const isHtml = lower.endsWith('.html') || lower.endsWith('.htm') || file.type === 'text/html';
+    const isPdf = lower.endsWith('.pdf') || file.type === 'application/pdf';
+
+    if (!isHtml && !isPdf) {
+      if (errEl) {
+        errEl.textContent = 'Unsupported file type. Choose a .html, .htm, or .pdf file.';
+        errEl.classList.remove('is-hidden');
+      }
+      showToast('Select a .html or .pdf file.');
+      return;
+    }
+
+    revokeStudyBlob();
+    let blobUrl = '';
+    if (isHtml) {
+      const htmlText = await file.text();
+      const blob = new Blob([htmlText], { type: 'text/html;charset=utf-8' });
+      blobUrl = URL.createObjectURL(blob);
+    } else {
+      blobUrl = URL.createObjectURL(file);
+    }
+
+    state.studyBlobUrl = blobUrl;
+    state.studyActiveSource = { type: isHtml ? 'html' : 'pdf', name };
+    showStudyViewer(isHtml ? 'LOCAL HTML' : 'LOCAL PDF', name, blobUrl);
+    showToast(`Opened in Study Deck: ${name}`);
+  }
+
+  function validateStudySiteUrl(raw) {
+    const clean = String(raw || '').trim();
+    if (!clean || /\s/.test(clean)) return null;
+    try {
+      const url = new URL(clean);
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+      return url.href;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function renderPinnedSites() {
+    const container = $('study-pinned-list');
+    if (!container) return;
+    const sites = localApiStore.readJson('pinned_sites', []);
+    state.pinnedSites = Array.isArray(sites) ? sites : [];
+
+    if (!state.pinnedSites.length) {
+      container.innerHTML = `<div class="empty-notes-state">No pinned study sites yet.</div>`;
+      return;
+    }
+
+    container.innerHTML = state.pinnedSites
+      .map((site) => {
+        let host = site.url;
+        try {
+          host = new URL(site.url).hostname;
+        } catch (_) {
+          // keep full
+        }
+        return `
+          <div class="study-pinned-row">
+            <div class="study-pinned-meta">
+              <span class="study-pinned-title">${escapeHtml(site.label || host)}</span>
+              <span class="study-pinned-url mono">${escapeHtml(site.url)}</span>
+            </div>
+            <div class="study-pinned-actions">
+              <button type="button" class="btn-ghost btn-sm" data-study-load-pin="${escapeHtml(site.id)}">Load</button>
+              <button type="button" class="btn-danger-ghost btn-sm" data-study-del-pin="${escapeHtml(site.id)}" title="Remove pinned site">&times;</button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  function loadStudyUrlInDeck(rawUrl, optionalLabel = '') {
+    const errEl = $('study-url-error');
+    if (errEl) {
+      errEl.textContent = '';
+      errEl.classList.add('is-hidden');
+    }
+    const validHref = validateStudySiteUrl(rawUrl);
+    if (!validHref) {
+      const msg = 'Enter a valid https:// (or http://) URL.';
+      if (errEl) {
+        errEl.textContent = msg;
+        errEl.classList.remove('is-hidden');
+      }
+      showToast(msg);
+      return null;
+    }
+
+    revokeStudyBlob();
+    let label = String(optionalLabel || '').trim();
+    if (!label) {
+      try {
+        label = new URL(validHref).hostname;
+      } catch (_) {
+        label = validHref;
+      }
+    }
+    state.studyActiveSource = { type: 'url', url: validHref, name: label };
+    showStudyViewer('LIVE SITE', label, validHref, validHref);
+    showToast(`Loaded site: ${label}`);
+    return { url: validHref, label };
+  }
+
+  function pinStudyUrl() {
+    const parsed = loadStudyUrlInDeck($('study-url-input').value, $('study-label-input').value);
+    if (!parsed) return;
+
+    const sites = localApiStore.readJson('pinned_sites', []);
+    const list = Array.isArray(sites) ? sites : [];
+    const exists = list.some((s) => s.url === parsed.url);
+    if (!exists) {
+      list.unshift({
+        id: `pin_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        url: parsed.url,
+        label: parsed.label
+      });
+      localApiStore.writeJson('pinned_sites', list);
+      renderPinnedSites();
+    }
+    $('study-url-input').value = '';
+    $('study-label-input').value = '';
+    showToast(exists ? 'Already pinned — loaded in Study Deck.' : `Pinned: ${parsed.label}`);
+  }
+
+  // --- Pass 2: 1-Click Vault Backup & Restore (.json) ---
+  function setBackupStatus(message, isError = false) {
+    const el = $('backup-status-msg');
+    if (!el) return;
+    if (!message) {
+      el.textContent = '';
+      el.classList.add('is-hidden');
+      el.classList.remove('backup-status-ok');
+      return;
+    }
+    el.textContent = message;
+    el.classList.remove('is-hidden');
+    el.classList.toggle('backup-status-ok', !isError);
+  }
+
+  async function exportVaultBackupJson() {
+    setBackupStatus('');
+    let snapshotData;
+    if (state.staticApiMode) {
+      snapshotData = localApiStore.exportAllData();
+    } else {
+      try {
+        const [sessRes, tasksRes, notesRes, queueRes, urgesRes] = await Promise.all([
+          api('/api/sessions?limit=500'),
+          api('/api/tasks'),
+          api('/api/notes'),
+          api('/api/queue'),
+          api('/api/urges')
+        ]);
+        snapshotData = {
+          sessions: sessRes.sessions || [],
+          tasks: tasksRes.tasks || [],
+          notes: notesRes.notes || [],
+          queue: queueRes.queue || [],
+          urges: urgesRes.urges || [],
+          pinned_sites: localApiStore.readJson('pinned_sites', []),
+          target_date: localApiStore.readJson('target_date', null),
+          preferences: localApiStore.readJson('prefs', {
+            audioVolumePct: state.audioVolumePct,
+            canvasTheme: state.canvasTheme
+          })
+        };
+      } catch (_) {
+        snapshotData = localApiStore.exportAllData();
+      }
+    }
+
+    const payload = {
+      schema: 'doshe-backup-v1',
+      exported_at: new Date().toISOString(),
+      data: snapshotData
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `doshe-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    setBackupStatus(`Exported backup (${snapshotData.tasks.length} tasks, ${snapshotData.sessions.length} sessions, ${snapshotData.notes.length} notes).`, false);
+    showToast('Backup exported (.json).');
+  }
+
+  async function importVaultBackupFile(file) {
+    setBackupStatus('');
+    if (!file) return;
+
+    let parsed;
+    try {
+      const text = await file.text();
+      parsed = JSON.parse(text);
+    } catch (_) {
+      setBackupStatus('Invalid JSON file. Could not parse backup.', true);
+      showToast('Invalid JSON backup file.');
+      return;
+    }
+
+    const data = parsed && parsed.schema === 'doshe-backup-v1' && parsed.data && typeof parsed.data === 'object'
+      ? parsed.data
+      : parsed;
+
+    const validSchema =
+      data &&
+      typeof data === 'object' &&
+      Array.isArray(data.sessions) &&
+      Array.isArray(data.tasks) &&
+      Array.isArray(data.notes) &&
+      Array.isArray(data.queue) &&
+      Array.isArray(data.urges);
+
+    if (!validSchema) {
+      setBackupStatus('Invalid DOSHE backup structure. Expected tasks, sessions, notes, queue, and urges arrays.', true);
+      showToast('Invalid DOSHE backup format.');
+      return;
+    }
+
+    localApiStore.importAllData(data);
+
+    if (data.preferences && typeof data.preferences === 'object') {
+      if (Number.isFinite(Number(data.preferences.audioVolumePct))) {
+        audioEngine.setVolumePct(Number(data.preferences.audioVolumePct), false);
+      }
+      if (typeof data.preferences.canvasTheme === 'string') {
+        ambientCanvas.setTheme(data.preferences.canvasTheme);
+      }
+    }
+
+    renderPinnedSites();
+    renderTargetDatePill();
+
+    if (state.staticApiMode) {
+      await Promise.all([loadTelemetryAndVault(), refreshStudyQueue(), refreshTasks()]);
+    } else {
+      // Populate UI state immediately when Express doesn't import client snapshots directly
+      state.tasks = data.tasks;
+      state.sessions = data.sessions;
+      state.allNotes = data.notes;
+      state.studyQueue = data.queue;
+      renderTasks();
+      renderStudyQueue();
+      renderVaultNotes();
+      renderSessionsList();
+    }
+
+    setBackupStatus(`Restored ${data.tasks.length} tasks, ${data.sessions.length} sessions, ${data.notes.length} notes, and ${(data.pinned_sites || []).length} pinned sites into localStorage.`, false);
+    showToast('Backup restored from .json snapshot.');
+  }
+
+  function bindPass2Events() {
+    // Target Deadline Pill
+    $('target-date-btn').addEventListener('click', () => {
+      const editor = $('target-date-editor');
+      const willShow = editor.classList.contains('is-hidden');
+      editor.classList.toggle('is-hidden', !willShow);
+      $('target-date-error').classList.add('is-hidden');
+      if (willShow) {
+        const saved = localApiStore.readJson('target_date', null);
+        if (saved && saved.label && saved.targetIso) {
+          $('target-label-input').value = saved.label;
+          $('target-datetime-input').value = saved.targetIso.slice(0, 16);
+        }
+        $('target-label-input').focus();
+      }
+    });
+    $('target-date-clear-inline').addEventListener('click', clearTargetDate);
+    $('target-cancel-btn').addEventListener('click', () => {
+      $('target-date-editor').classList.add('is-hidden');
+    });
+    $('target-date-editor').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const label = $('target-label-input').value.trim();
+      const dtVal = $('target-datetime-input').value.trim();
+      const errEl = $('target-date-error');
+      if (!label || !dtVal || !Number.isFinite(Date.parse(dtVal))) {
+        errEl.textContent = 'Enter both a label and a valid date/time.';
+        errEl.classList.remove('is-hidden');
+        return;
+      }
+      errEl.classList.add('is-hidden');
+      localApiStore.writeJson('target_date', { label, targetIso: new Date(dtVal).toISOString() });
+      $('target-date-editor').classList.add('is-hidden');
+      renderTargetDatePill();
+      showToast(`Target set: ${label}`);
+    });
+
+    // 04 Study Deck
+    const dropzone = $('study-file-dropzone');
+    const fileInput = $('study-file-input');
+    $('study-file-browse-btn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      fileInput.click();
+    });
+    dropzone.addEventListener('click', () => fileInput.click());
+    dropzone.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        fileInput.click();
+      }
+    });
+    dropzone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropzone.classList.add('is-dragover');
+    });
+    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('is-dragover'));
+    dropzone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropzone.classList.remove('is-dragover');
+      if (e.dataTransfer?.files?.length) {
+        openStudyLocalFile(e.dataTransfer.files[0]);
+      }
+    });
+    fileInput.addEventListener('change', () => {
+      if (fileInput.files?.length) {
+        openStudyLocalFile(fileInput.files[0]);
+      }
+    });
+
+    $('study-pin-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      loadStudyUrlInDeck($('study-url-input').value, $('study-label-input').value);
+    });
+    $('study-pin-add-btn').addEventListener('click', pinStudyUrl);
+    $('study-pinned-list').addEventListener('click', (e) => {
+      const loadBtn = e.target.closest('[data-study-load-pin]');
+      if (loadBtn) {
+        const pin = state.pinnedSites.find((s) => s.id === loadBtn.dataset.studyLoadPin);
+        if (pin) loadStudyUrlInDeck(pin.url, pin.label);
+        return;
+      }
+      const delBtn = e.target.closest('[data-study-del-pin]');
+      if (delBtn) {
+        const next = state.pinnedSites.filter((s) => s.id !== delBtn.dataset.studyDelPin);
+        localApiStore.writeJson('pinned_sites', next);
+        renderPinnedSites();
+        showToast('Pinned site removed.');
+      }
+    });
+
+    $('study-close-btn').addEventListener('click', closeStudyViewer);
+    $('study-fullscreen-btn').addEventListener('click', () => {
+      const wrap = $('study-deck-frame-wrap');
+      if (!wrap) return;
+      if (document.fullscreenElement === wrap && document.exitFullscreen) {
+        state.exitingFullscreenCleanly = true;
+        document.exitFullscreen().catch(() => {}).finally(() => {
+          state.exitingFullscreenCleanly = false;
+        });
+      } else if (wrap.requestFullscreen) {
+        wrap.requestFullscreen().catch(() => showToast('Fullscreen blocked by browser policy.'));
+      }
+    });
+
+    // Vault Backup & Restore (.json)
+    $('export-backup-btn').addEventListener('click', exportVaultBackupJson);
+    const importInput = $('import-backup-input');
+    importInput.addEventListener('change', async () => {
+      if (importInput.files?.length) {
+        await importVaultBackupFile(importInput.files[0]);
+        importInput.value = '';
+      }
+    });
+  }
+
   // --- Bootstrap ---
   (async function bootstrap() {
+    const savedPrefs = localApiStore.readJson('prefs', null);
+    if (savedPrefs && Number.isFinite(Number(savedPrefs.audioVolumePct))) {
+      state.audioVolumePct = Math.max(0, Math.min(100, Number(savedPrefs.audioVolumePct)));
+    }
     bindEvents();
-    audioEngine.setVolumePct(state.audioVolumePct);
+    bindPass2Events();
+    audioEngine.setVolumePct(state.audioVolumePct, false);
+    if (savedPrefs && typeof savedPrefs.canvasTheme === 'string' && savedPrefs.canvasTheme !== 'off') {
+      ambientCanvas.setTheme(savedPrefs.canvasTheme);
+    }
     updateHalo('micro-halo-circle', 1);
     updateHalo('sprint-halo-circle', 1);
     renderTopicLauncher();
+    renderTargetDatePill();
+    renderPinnedSites();
+    setInterval(renderTargetDatePill, 30000);
     await checkHealth();
     loadTelemetryAndVault();
     refreshStudyQueue();
