@@ -419,54 +419,17 @@ async function runGeminiStudyCoach({
     notesText ? `Timestamped User Notes:\n${notesText}` : '',
     transcript ? `Pasted Transcript / Syllabus Context:\n${String(transcript).slice(0, 12000)}` : '',
     `Requested Mode: ${normalizedMode}.`,
-    `Requirements: Make quiz questions specific (no generic boilerplate options), 4 options each with correctIndex (0..3), 3-5 takeaways, 3-4 concrete studyPlan steps, and 4-6 concise active-recall flashcards.`
+    `Return ONLY valid JSON matching these exact top-level keys:\n` +
+      `{\n` +
+      `  "summary": "Concise 2-3 sentence synthesis grounded in the provided title, notes, and transcript.",\n` +
+      `  "takeaways": ["3-5 crisp bullet takeaways"],\n` +
+      `  "conceptMap": [{ "term": "Concept name", "context": "Short explanation", "timestampLabel": "00:00" }],\n` +
+      `  "studyPlan": ["3-4 concrete actionable revision steps"],\n` +
+      `  "quiz": [{ "question": "Specific question", "options": ["Choice A", "Choice B", "Choice C", "Choice D"], "correctIndex": 0, "explanation": "Why this is right" }],\n` +
+      `  "flashcards": [{ "front": "Active recall prompt", "back": "Concise answer" }]\n` +
+      `}\n` +
+      `Include 4-5 realistic MCQs (zero generic boilerplate) and 4-6 flashcards.`
   ].filter(Boolean);
-
-  const responseSchema = {
-    type: 'OBJECT',
-    properties: {
-      summary: { type: 'STRING' },
-      takeaways: { type: 'ARRAY', items: { type: 'STRING' } },
-      conceptMap: {
-        type: 'ARRAY',
-        items: {
-          type: 'OBJECT',
-          properties: {
-            term: { type: 'STRING' },
-            context: { type: 'STRING' },
-            timestampLabel: { type: 'STRING' }
-          },
-          required: ['term', 'context']
-        }
-      },
-      studyPlan: { type: 'ARRAY', items: { type: 'STRING' } },
-      quiz: {
-        type: 'ARRAY',
-        items: {
-          type: 'OBJECT',
-          properties: {
-            question: { type: 'STRING' },
-            options: { type: 'ARRAY', items: { type: 'STRING' } },
-            correctIndex: { type: 'INTEGER' },
-            explanation: { type: 'STRING' }
-          },
-          required: ['question', 'options', 'correctIndex', 'explanation']
-        }
-      },
-      flashcards: {
-        type: 'ARRAY',
-        items: {
-          type: 'OBJECT',
-          properties: {
-            front: { type: 'STRING' },
-            back: { type: 'STRING' }
-          },
-          required: ['front', 'back']
-        }
-      }
-    },
-    required: ['summary', 'takeaways', 'conceptMap', 'studyPlan', 'quiz', 'flashcards']
-  };
 
   try {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cleanKey)}`;
@@ -477,26 +440,30 @@ async function runGeminiStudyCoach({
       body: JSON.stringify({
         contents: [{ role: 'user', parts: [{ text: promptParts.join('\n\n') }] }],
         generationConfig: {
-          temperature: 0.3,
-          responseMimeType: 'application/json',
-          responseSchema
+          temperature: 0.4,
+          responseMimeType: 'application/json'
         }
       })
     });
 
     if (!res.ok) {
-      let notice = `Gemini API error (${res.status}) — using Offline Coach.`;
-      if (res.status === 429) notice = 'Gemini rate limit (429) reached — switched to Offline Coach. Add your own key anytime.';
-      else if (res.status === 400 || res.status === 401 || res.status === 403) {
-        notice = 'Gemini API key invalid or unauthorized — using Offline Coach.';
-      }
+      const errBody = await res.json().catch(() => ({}));
+      const errDetail = errBody?.error?.message || errBody?.message || '';
+      const notice = res.status === 429
+        ? `Gemini rate limit (429)${errDetail ? `: ${errDetail}` : ''} — switched to Offline Coach.`
+        : errDetail
+          ? `Gemini API error (${res.status}): ${errDetail} — using Offline Coach.`
+          : `Gemini API error (${res.status}) — using Offline Coach.`;
       const fb = runLocalStudyCoach({ mode: normalizedMode, video_id, video_title, notes, transcript, intention });
       return { ...fb, notice };
     }
 
     const rawJson = await res.json();
-    const rawText = rawJson?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    const parsed = JSON.parse(rawText);
+    const rawText = String(rawJson?.candidates?.[0]?.content?.parts?.[0]?.text || '{}')
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    const parsed = JSON.parse(rawText || '{}');
 
     const takeaways = Array.isArray(parsed.takeaways) ? parsed.takeaways.slice(0, 6).map(String) : [];
     const studyPlan = Array.isArray(parsed.studyPlan) ? parsed.studyPlan.slice(0, 5).map(String) : [];

@@ -7,6 +7,46 @@
   const MICRO_GATE_SECONDS = 120;
   const URGE_COOLDOWN_SECONDS = 15;
 
+  const VALID_THEMES = new Set(['obsidian', 'amber', 'daylight']);
+
+  function formatDueDateLabel(isoDate) {
+    if (!isoDate || typeof isoDate !== 'string') return '';
+    const m = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return isoDate;
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const day = Number(m[3]);
+    const monthName = months[Number(m[2]) - 1] || m[2];
+    return `${day} ${monthName}`;
+  }
+
+  function applyTheme(themeName, persist = true) {
+    const chosen = VALID_THEMES.has(themeName) ? themeName : 'obsidian';
+    state.theme = chosen;
+    if (chosen === 'obsidian') {
+      delete document.documentElement.dataset.theme;
+    } else {
+      document.documentElement.dataset.theme = chosen;
+    }
+    const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
+    if (colorSchemeMeta) colorSchemeMeta.setAttribute('content', chosen === 'daylight' ? 'light' : 'dark');
+    const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeColorMeta) {
+      themeColorMeta.setAttribute('content', chosen === 'daylight' ? '#f1f4f8' : chosen === 'amber' ? '#0c0906' : '#06070a');
+    }
+    if ($('topbar-theme-select')) $('topbar-theme-select').value = chosen;
+    if (persist) {
+      try {
+        window.localStorage?.setItem('doshe_v1_theme', chosen);
+      } catch (_) {
+        // ignore
+      }
+      if (typeof localApiStore !== 'undefined') {
+        const cur = localApiStore.readJson('prefs', {});
+        localApiStore.writeJson('prefs', { ...cur, theme: chosen });
+      }
+    }
+  }
+
   function getLocalDateKey(d = new Date()) {
     const y = d.getFullYear();
     const m = String(d.getMonth() + 1).padStart(2, '0');
@@ -48,6 +88,8 @@
     tasks: [],
     taskTagFilter: 'all',
     expandedTaskIds: new Set(),
+    editingTaskId: null,
+    theme: 'obsidian',
     lastKnownDateKey: getLocalDateKey(),
 
     // FocusTube state
@@ -2211,7 +2253,17 @@
       body.intention ? `User Intention: ${body.intention}` : '',
       notesText ? `Timestamped Notes:\n${notesText}` : '',
       body.transcript ? `Transcript / Syllabus Context:\n${String(body.transcript).slice(0, 12000)}` : '',
-      `Requested Mode: ${mode}. Include 3-5 takeaways, 3-4 concrete studyPlan steps, 4-5 specific non-boilerplate MCQs (4 options, correctIndex 0..3), and 4-6 active-recall flashcards.`
+      `Requested Mode: ${mode}.`,
+      `Return ONLY valid JSON matching these exact top-level keys:\n` +
+        `{\n` +
+        `  "summary": "Concise 2-3 sentence synthesis grounded in the provided context.",\n` +
+        `  "takeaways": ["3-5 crisp bullet takeaways"],\n` +
+        `  "conceptMap": [{ "term": "Concept name", "context": "Short explanation", "timestampLabel": "00:00" }],\n` +
+        `  "studyPlan": ["3-4 concrete actionable revision steps"],\n` +
+        `  "quiz": [{ "question": "Specific question", "options": ["Choice A", "Choice B", "Choice C", "Choice D"], "correctIndex": 0, "explanation": "Why this is right" }],\n` +
+        `  "flashcards": [{ "front": "Active recall prompt", "back": "Concise answer" }]\n` +
+        `}\n` +
+        `Include 4-5 realistic MCQs (zero generic boilerplate) and 4-6 flashcards.`
     ].filter(Boolean);
 
     const controller = new AbortController();
@@ -2225,61 +2277,29 @@
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: promptParts.join('\n\n') }] }],
           generationConfig: {
-            temperature: 0.3,
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: 'OBJECT',
-              properties: {
-                summary: { type: 'STRING' },
-                takeaways: { type: 'ARRAY', items: { type: 'STRING' } },
-                conceptMap: {
-                  type: 'ARRAY',
-                  items: {
-                    type: 'OBJECT',
-                    properties: { term: { type: 'STRING' }, context: { type: 'STRING' }, timestampLabel: { type: 'STRING' } },
-                    required: ['term', 'context']
-                  }
-                },
-                studyPlan: { type: 'ARRAY', items: { type: 'STRING' } },
-                quiz: {
-                  type: 'ARRAY',
-                  items: {
-                    type: 'OBJECT',
-                    properties: {
-                      question: { type: 'STRING' },
-                      options: { type: 'ARRAY', items: { type: 'STRING' } },
-                      correctIndex: { type: 'INTEGER' },
-                      explanation: { type: 'STRING' }
-                    },
-                    required: ['question', 'options', 'correctIndex', 'explanation']
-                  }
-                },
-                flashcards: {
-                  type: 'ARRAY',
-                  items: {
-                    type: 'OBJECT',
-                    properties: { front: { type: 'STRING' }, back: { type: 'STRING' } },
-                    required: ['front', 'back']
-                  }
-                }
-              },
-              required: ['summary', 'takeaways', 'conceptMap', 'studyPlan', 'quiz', 'flashcards']
-            }
+            temperature: 0.4,
+            responseMimeType: 'application/json'
           }
         })
       });
 
       if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        const errDetail = errBody?.error?.message || errBody?.message || '';
         const notice = res.status === 429
-          ? 'Gemini rate limit (429) reached — switched to Offline Coach.'
-          : (res.status === 400 || res.status === 401 || res.status === 403)
-            ? 'Gemini API key invalid or unauthorized — using Offline Coach.'
+          ? `Gemini rate limit (429)${errDetail ? `: ${errDetail}` : ''} — switched to Offline Coach.`
+          : errDetail
+            ? `Gemini API error (${res.status}): ${errDetail} — using Offline Coach.`
             : `Gemini API error (${res.status}) — using Offline Coach.`;
         return { ...localApiStore.request('/api/coach', { method: 'POST', body: JSON.stringify(body) }), notice };
       }
 
       const rawJson = await res.json();
-      const parsed = JSON.parse(rawJson?.candidates?.[0]?.content?.parts?.[0]?.text || '{}');
+      const rawText = String(rawJson?.candidates?.[0]?.content?.parts?.[0]?.text || '{}')
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      const parsed = JSON.parse(rawText || '{}');
       const takeaways = Array.isArray(parsed.takeaways) ? parsed.takeaways.slice(0, 6).map(String) : [];
       const studyPlan = Array.isArray(parsed.studyPlan) ? parsed.studyPlan.slice(0, 5).map(String) : [];
       const conceptMap = Array.isArray(parsed.conceptMap)
@@ -2751,6 +2771,9 @@
       { id: 'canvas-orbit', label: 'Ambient Canvas: Deep Orbit', category: 'VISUAL', run: () => ambientCanvas.setTheme('orbit') },
       { id: 'canvas-ribbon', label: 'Ambient Canvas: Neural Ribbon', category: 'VISUAL', run: () => ambientCanvas.setTheme('ribbon') },
       { id: 'canvas-off', label: 'Ambient Canvas: Off', category: 'VISUAL', run: () => ambientCanvas.setTheme('off') },
+      { id: 'theme-obsidian', label: 'Theme: Obsidian (Default Dark HUD)', category: 'THEME', run: () => applyTheme('obsidian') },
+      { id: 'theme-amber', label: 'Theme: Amber Night (Warm Low-Glare)', category: 'THEME', run: () => applyTheme('amber') },
+      { id: 'theme-daylight', label: 'Theme: Daylight (Crisp Light)', category: 'THEME', run: () => applyTheme('daylight') },
       {
         id: 'coach-pack',
         label: 'Run AI Study Coach (Summary + Quiz)',
@@ -2890,8 +2913,30 @@
     const dailyBadge = isDaily
       ? `<span class="task-daily-pill">DAILY &middot; ${streak}d</span>`
       : '';
+    const dueLabel = formatDueDateLabel(dueDate);
     const dueBadge = dueDate
-      ? `<span class="task-due-pill ${isOverdue ? 'is-overdue' : ''}">${isOverdue ? 'OVERDUE &middot; ' : 'DUE '}${escapeHtml(dueDate.slice(5))}</span>`
+      ? `<span class="task-due-pill ${isOverdue ? 'is-overdue' : ''}">${isOverdue ? 'Overdue &middot; ' : 'Due '}${escapeHtml(dueLabel)}</span>`
+      : '';
+    const isEditing = state.editingTaskId === task.id;
+    const subtaskBtnLabel = subtasks.length > 0
+      ? `${isExpanded ? '&#9662;' : '&#9656;'} ${doneSub}/${subtasks.length} done`
+      : '+ Steps';
+
+    const editFormHtml = isEditing
+      ? `
+        <form class="task-edit-form" data-task-edit-form="${task.id}">
+          <input type="text" class="hud-input task-edit-title-input" maxlength="200" value="${escapeHtml(task.title)}" required />
+          <div class="task-edit-row">
+            <select class="hud-input task-select task-edit-prio" aria-label="Edit priority">
+              <option value="high" ${prio === 'high' ? 'selected' : ''}>High</option>
+              <option value="medium" ${prio === 'medium' ? 'selected' : ''}>Med</option>
+              <option value="low" ${prio === 'low' ? 'selected' : ''}>Low</option>
+            </select>
+            <input type="date" class="hud-input task-due-input mono task-edit-due" value="${escapeHtml(dueDate || '')}" aria-label="Edit due date" />
+            <button type="submit" class="btn-primary btn-sm">Save</button>
+            <button type="button" class="btn-ghost btn-sm" data-task-edit-cancel="${task.id}">Cancel</button>
+          </div>
+        </form>`
       : '';
 
     const subtasksHtml = isExpanded
@@ -2910,7 +2955,7 @@
             )
             .join('')}
           <form class="subtask-add-form" data-subtask-form="${task.id}">
-            <input type="text" class="hud-input subtask-add-input" maxlength="140" placeholder="Add subtask &amp; press Enter..." autocomplete="off" />
+            <input type="text" class="hud-input subtask-add-input" maxlength="140" placeholder="Add step &amp; press Enter..." autocomplete="off" />
             <button type="submit" class="btn-ghost btn-sm">+</button>
           </form>
         </div>`
@@ -2918,6 +2963,7 @@
 
     return `
       <div class="task-card-wrap ${topClass} ${doneClass}">
+        ${isEditing ? editFormHtml : `
         <div class="task-card-main">
           <div class="task-row-left">
             <input
@@ -2949,12 +2995,13 @@
               type="button"
               class="task-subtask-toggle ${isExpanded ? 'is-open' : ''}"
               data-task-subtasks-toggle="${task.id}"
-              title="Toggle Subtasks (${doneSub}/${subtasks.length})"
-            >${isExpanded ? '&#9662;' : '&#9656;'} ${doneSub}/${subtasks.length}</button>
+              title="Toggle checklist steps (${doneSub}/${subtasks.length})"
+            >${subtaskBtnLabel}</button>
+            <button type="button" class="btn-ghost btn-sm" data-task-edit="${task.id}" title="Edit task">&#9998;</button>
             ${task.status === 'todo' ? `<button type="button" class="btn-ghost btn-sm" data-task-focus="${task.id}" title="Lock into Focus Gate">Focus &#9654;</button>` : ''}
             <button type="button" class="btn-danger-ghost btn-sm" data-task-delete="${task.id}" title="Delete task">&times;</button>
           </div>
-        </div>
+        </div>`}
         ${subtasksHtml}
       </div>
     `;
@@ -2964,10 +3011,16 @@
     const top3El = $('task-top3-list');
     const backlogEl = $('task-backlog-list');
     const counterEl = $('top3-counter-pill');
+    const clearDoneBtn = $('task-clear-done-btn');
     if (!top3El || !backlogEl) return;
 
     const activeTop3Count = state.tasks.filter((t) => t.is_top3 && t.status === 'todo').length;
     if (counterEl) counterEl.textContent = `${activeTop3Count} / 3 TOP-3`;
+    if (clearDoneBtn) {
+      const doneCount = state.tasks.filter((t) => t.status === 'done').length;
+      clearDoneBtn.classList.toggle('is-hidden', doneCount === 0);
+      clearDoneBtn.textContent = doneCount > 0 ? `Clear Done (${doneCount})` : 'Clear Done';
+    }
 
     const visible = state.taskTagFilter === 'all'
       ? state.tasks
@@ -3358,6 +3411,11 @@
 
   // --- Event Wiring ---
   function bindEvents() {
+    // Theme selector
+    $('topbar-theme-select')?.addEventListener('change', (e) => {
+      applyTheme(e.target.value);
+    });
+
     // View switching
     document.querySelectorAll('.nav-tab').forEach((btn) => {
       btn.addEventListener('click', () => switchView(btn.dataset.view));
@@ -3962,7 +4020,43 @@
         .catch((err) => showToast(err.message));
     });
 
+    $('task-clear-done-btn')?.addEventListener('click', async () => {
+      const doneTasks = state.tasks.filter((t) => t.status === 'done');
+      if (!doneTasks.length) return;
+      try {
+        await Promise.all(doneTasks.map((t) => api(`/api/tasks/${t.id}`, { method: 'DELETE' })));
+        await refreshTasks();
+        showToast(`Cleared ${doneTasks.length} completed task${doneTasks.length === 1 ? '' : 's'}.`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+
     $('task-backlog-card').addEventListener('submit', (e) => {
+      const editForm = e.target.closest('[data-task-edit-form]');
+      if (editForm) {
+        e.preventDefault();
+        const taskId = Number(editForm.dataset.taskEditForm);
+        const newTitle = editForm.querySelector('.task-edit-title-input')?.value.trim() || '';
+        if (!newTitle) {
+          showToast('Task title cannot be empty.');
+          return;
+        }
+        const newPrio = editForm.querySelector('.task-edit-prio')?.value || 'medium';
+        const newDue = editForm.querySelector('.task-edit-due')?.value || null;
+        api(`/api/tasks/${taskId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ title: newTitle, priority: newPrio, dueDate: newDue })
+        })
+          .then(() => {
+            state.editingTaskId = null;
+            return refreshTasks();
+          })
+          .then(() => showToast('Task updated.'))
+          .catch((err) => showToast(err.message));
+        return;
+      }
+
       const subForm = e.target.closest('[data-subtask-form]');
       if (!subForm) return;
       e.preventDefault();
@@ -3987,6 +4081,21 @@
     });
 
     $('task-backlog-card').addEventListener('click', (e) => {
+      const editBtn = e.target.closest('[data-task-edit]');
+      if (editBtn) {
+        state.editingTaskId = Number(editBtn.dataset.taskEdit);
+        renderTasks();
+        $('task-backlog-card').querySelector(`[data-task-edit-form="${state.editingTaskId}"] .task-edit-title-input`)?.focus();
+        return;
+      }
+
+      const cancelEditBtn = e.target.closest('[data-task-edit-cancel]');
+      if (cancelEditBtn) {
+        state.editingTaskId = null;
+        renderTasks();
+        return;
+      }
+
       const toggleSub = e.target.closest('[data-task-subtasks-toggle]');
       if (toggleSub) {
         const id = Number(toggleSub.dataset.taskSubtasksToggle);
@@ -4472,6 +4581,9 @@
       if (typeof data.preferences.canvasTheme === 'string') {
         ambientCanvas.setTheme(data.preferences.canvasTheme);
       }
+      if (typeof data.preferences.theme === 'string') {
+        applyTheme(data.preferences.theme);
+      }
     }
 
     renderPinnedSites();
@@ -4613,6 +4725,13 @@
   // --- Bootstrap ---
   (async function bootstrap() {
     const savedPrefs = localApiStore.readJson('prefs', null);
+    let storedTheme = 'obsidian';
+    try {
+      storedTheme = window.localStorage?.getItem('doshe_v1_theme') || savedPrefs?.theme || 'obsidian';
+    } catch (_) {
+      storedTheme = savedPrefs?.theme || 'obsidian';
+    }
+    applyTheme(storedTheme, false);
     if (savedPrefs && Number.isFinite(Number(savedPrefs.audioVolumePct))) {
       state.audioVolumePct = Math.max(0, Math.min(100, Number(savedPrefs.audioVolumePct)));
     }

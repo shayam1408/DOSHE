@@ -77,6 +77,11 @@
             <span class="mono topbar-vol-label" id="topbar-audio-pct">28%</span>
           </label>
         </div>
+        <select id="topbar-theme-select" class="audio-select-compact" aria-label="HUD Color Theme" title="Theme">
+          <option value="obsidian">Obsidian</option>
+          <option value="amber">Amber Night</option>
+          <option value="daylight">Daylight</option>
+        </select>
         <button class="cmd-trigger" id="open-cmd-palette" title="Open Command Palette (Ctrl+K)">
           <span>Commands</span>
           <kbd>Ctrl+K</kbd>
@@ -110,7 +115,7 @@
               id="spotify-url-input"
               type="text"
               class="hud-input"
-              placeholder="Paste any Spotify playlist, album, or track URL (https://open.spotify.com/playlist/...)"
+              placeholder="Paste Spotify playlist/track URL (use YouTube Music tab to search by song name)..."
               autocomplete="off"
             />
             <button type="submit" class="btn-primary btn-sm">Load Embed</button>
@@ -129,7 +134,7 @@
 
         <div id="music-panel-ytm" class="is-hidden">
           <div class="spotify-presets" style="margin-bottom: 10px;">
-            <button type="button" class="chip-btn" data-ytm-preset="jfKfPfyJRdk" data-ytm-label="Lofi Hip Hop Radio">Lofi Hip Hop Radio</button>
+            <button type="button" class="chip-btn" data-ytm-preset="lTRiuFIWV54" data-ytm-label="Lofi Hip Hop Radio">Lofi Hip Hop Radio</button>
             <button type="button" class="chip-btn" data-ytm-preset="lCOF9LN_Zxs" data-ytm-label="Ambient Study Piano">Ambient Study Piano</button>
             <button type="button" class="chip-btn" data-ytm-preset="4xDzrJKXOOY" data-ytm-label="Deep Focus Synthwave">Deep Focus Synthwave</button>
             <button type="button" class="chip-btn" data-ytm-preset="Dx5qFachd3A" data-ytm-label="Rain &amp; Jazz">Rain &amp; Jazz</button>
@@ -476,6 +481,7 @@
               <button type="button" class="chip-btn" data-task-tag-filter="Build">Build</button>
               <button type="button" class="chip-btn" data-task-tag-filter="Personal">Personal</button>
               <button type="button" class="chip-btn" data-task-tag-filter="Daily">Daily</button>
+              <button type="button" class="btn-danger-ghost btn-sm task-clear-done-btn is-hidden" id="task-clear-done-btn" title="Remove all completed tasks">Clear Done</button>
             </div>
 
             <div class="task-section-label mono">TODAY'S TOP 3</div>
