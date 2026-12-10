@@ -207,22 +207,65 @@
       const gain = ctx.createGain();
       const now = ctx.currentTime;
       gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(Math.max(0.0001, state.audioVolume), now + 0.35);
+      gain.gain.linearRampToValueAtTime(Math.max(0.0001, state.audioVolume), now + 0.42);
       gain.connect(ctx.destination);
       this.gainNode = gain;
+
+      if (mode === 'calm852') {
+        // 852 Hz Solfeggio Calm Tone at gentle gain + soft low-passed pink air bed + slow breathing LFO
+        const airSrc = ctx.createBufferSource();
+        airSrc.buffer = this.createNoiseBuffer(ctx, 'pink');
+        airSrc.loop = true;
+        const airLp = ctx.createBiquadFilter();
+        airLp.type = 'lowpass';
+        airLp.frequency.setValueAtTime(420, now);
+        airLp.Q.setValueAtTime(0.5, now);
+        const airGain = ctx.createGain();
+        airGain.gain.setValueAtTime(0.24, now);
+        airSrc.connect(airLp);
+        airLp.connect(airGain);
+        airGain.connect(gain);
+        airSrc.start(now);
+        this.sourceNode = airSrc;
+
+        const toneOsc = ctx.createOscillator();
+        toneOsc.type = 'sine';
+        toneOsc.frequency.setValueAtTime(852, now);
+        const toneLp = ctx.createBiquadFilter();
+        toneLp.type = 'lowpass';
+        toneLp.frequency.setValueAtTime(1200, now);
+        const toneGain = ctx.createGain();
+        toneGain.gain.setValueAtTime(0.085, now);
+
+        const breathLfo = ctx.createOscillator();
+        breathLfo.frequency.setValueAtTime(0.1, now);
+        const breathDepth = ctx.createGain();
+        breathDepth.gain.setValueAtTime(0.015, now);
+        breathLfo.connect(breathDepth);
+        breathDepth.connect(toneGain.gain);
+        breathLfo.start(now);
+
+        toneOsc.connect(toneLp);
+        toneLp.connect(toneGain);
+        toneGain.connect(gain);
+        toneOsc.start(now);
+
+        this.extraNodes.push(airLp, airGain, toneOsc, toneLp, toneGain, breathLfo, breathDepth);
+        return;
+      }
 
       if (mode === 'drone') {
         const filter = ctx.createBiquadFilter();
         filter.type = 'lowpass';
-        filter.frequency.setValueAtTime(300, now);
+        filter.frequency.setValueAtTime(280, now);
         filter.Q.setValueAtTime(0.6, now);
         filter.connect(gain);
         this.extraNodes.push(filter);
 
         [
-          { freq: 110, type: 'sine', level: 0.42 },
-          { freq: 165, type: 'sine', level: 0.16 },
-          { freq: 220, type: 'sine', level: 0.08 }
+          { freq: 110, type: 'sine', level: 0.40 },
+          { freq: 165, type: 'sine', level: 0.15 },
+          { freq: 220, type: 'sine', level: 0.07 }
         ].forEach((voice) => {
           const osc = ctx.createOscillator();
           const vGain = ctx.createGain();
@@ -244,10 +287,10 @@
         airSrc.loop = true;
         const airFilter = ctx.createBiquadFilter();
         airFilter.type = 'lowpass';
-        airFilter.frequency.setValueAtTime(560, now);
+        airFilter.frequency.setValueAtTime(520, now);
         airFilter.Q.setValueAtTime(0.5, now);
         const airGain = ctx.createGain();
-        airGain.gain.setValueAtTime(0.38, now);
+        airGain.gain.setValueAtTime(0.34, now);
         airSrc.connect(airFilter);
         airFilter.connect(airGain);
         airGain.connect(gain);
@@ -263,7 +306,7 @@
           const tGain = ctx.createGain();
           osc.type = 'sine';
           osc.frequency.setValueAtTime(tone.freq, now);
-          tGain.gain.setValueAtTime(0.12, now);
+          tGain.gain.setValueAtTime(0.10, now);
           osc.connect(tGain);
           if (typeof ctx.createStereoPanner === 'function') {
             const panner = ctx.createStereoPanner();
@@ -288,18 +331,18 @@
       if (mode === 'rain') {
         const hp = ctx.createBiquadFilter();
         hp.type = 'highpass';
-        hp.frequency.setValueAtTime(240, now);
+        hp.frequency.setValueAtTime(220, now);
         const lp = ctx.createBiquadFilter();
         lp.type = 'lowpass';
-        lp.frequency.setValueAtTime(1250, now);
+        lp.frequency.setValueAtTime(1050, now);
         lp.Q.setValueAtTime(0.5, now);
 
         const modGain = ctx.createGain();
         modGain.gain.setValueAtTime(0.8, now);
         const lfo = ctx.createOscillator();
         const lfoDepth = ctx.createGain();
-        lfo.frequency.setValueAtTime(0.18, now);
-        lfoDepth.gain.setValueAtTime(0.12, now);
+        lfo.frequency.setValueAtTime(0.16, now);
+        lfoDepth.gain.setValueAtTime(0.11, now);
         lfo.connect(lfoDepth);
         lfoDepth.connect(modGain.gain);
         lfo.start(now);
@@ -317,19 +360,19 @@
       if (mode === 'cafe') {
         const lp = ctx.createBiquadFilter();
         lp.type = 'lowpass';
-        lp.frequency.setValueAtTime(460, now);
+        lp.frequency.setValueAtTime(420, now);
         lp.Q.setValueAtTime(0.5, now);
         const peak = ctx.createBiquadFilter();
         peak.type = 'peaking';
-        peak.frequency.setValueAtTime(620, now);
-        peak.gain.setValueAtTime(2.2, now);
+        peak.frequency.setValueAtTime(580, now);
+        peak.gain.setValueAtTime(1.8, now);
 
         const murmurGain = ctx.createGain();
         murmurGain.gain.setValueAtTime(0.88, now);
         const lfo = ctx.createOscillator();
         const lfoDepth = ctx.createGain();
         lfo.frequency.setValueAtTime(0.12, now);
-        lfoDepth.gain.setValueAtTime(0.14, now);
+        lfoDepth.gain.setValueAtTime(0.12, now);
         lfo.connect(lfoDepth);
         lfoDepth.connect(murmurGain.gain);
         lfo.start(now);
@@ -348,10 +391,10 @@
         // Warm HVAC hum (58Hz + 116Hz) + soft low-passed room air + subtle 60 BPM pulse
         const airLp = ctx.createBiquadFilter();
         airLp.type = 'lowpass';
-        airLp.frequency.setValueAtTime(320, now);
+        airLp.frequency.setValueAtTime(300, now);
         airLp.Q.setValueAtTime(0.5, now);
         const airGain = ctx.createGain();
-        airGain.gain.setValueAtTime(0.45, now);
+        airGain.gain.setValueAtTime(0.42, now);
         src.connect(airLp);
         airLp.connect(airGain);
         airGain.connect(gain);
@@ -364,7 +407,7 @@
           const humGain = ctx.createGain();
           hum.type = 'sine';
           hum.frequency.setValueAtTime(hz, now);
-          humGain.gain.setValueAtTime(idx === 0 ? 0.12 : 0.04, now);
+          humGain.gain.setValueAtTime(idx === 0 ? 0.11 : 0.035, now);
           hum.connect(humGain);
           humGain.connect(gain);
           hum.start(now);
@@ -379,7 +422,7 @@
           tickOsc.type = 'sine';
           tickOsc.frequency.setValueAtTime(880, t);
           tickGain.gain.setValueAtTime(0.0001, t);
-          tickGain.gain.linearRampToValueAtTime(0.018, t + 0.006);
+          tickGain.gain.linearRampToValueAtTime(0.014, t + 0.006);
           tickGain.gain.linearRampToValueAtTime(0.0001, t + 0.035);
           tickOsc.connect(tickGain);
           tickGain.connect(this.gainNode);
@@ -389,11 +432,11 @@
         return;
       }
 
-      // Warm low-pass filtered brown or pink noise
+      // Warm low-pass filtered brown or pink noise (soft on headphones)
       const toneLp = ctx.createBiquadFilter();
       toneLp.type = 'lowpass';
-      toneLp.frequency.setValueAtTime(mode === 'brown' ? 520 : 820, now);
-      toneLp.Q.setValueAtTime(0.5, now);
+      toneLp.frequency.setValueAtTime(mode === 'brown' ? 420 : 680, now);
+      toneLp.Q.setValueAtTime(0.45, now);
       src.connect(toneLp);
       toneLp.connect(gain);
       src.start(now);
@@ -411,6 +454,9 @@
       if ($('topbar-audio-pct')) $('topbar-audio-pct').textContent = `${clamped}%`;
 
       if (this.gainNode && this.ctx) {
+        if (this.ctx.state === 'suspended') {
+          this.ctx.resume().catch(() => {});
+        }
         this.gainNode.gain.setTargetAtTime(state.audioVolume, this.ctx.currentTime, 0.05);
       }
       if (persist && typeof localApiStore !== 'undefined') {
@@ -424,17 +470,23 @@
         clearInterval(this.tickTimer);
         this.tickTimer = null;
       }
-      if (this.sourceNode) {
-        try {
-          this.sourceNode.stop();
-          this.sourceNode.disconnect();
-        } catch (_) {
-          // ignore already stopped node
+      const prevGain = this.gainNode;
+      const prevSource = this.sourceNode;
+      const prevExtras = this.extraNodes;
+      this.gainNode = null;
+      this.sourceNode = null;
+      this.extraNodes = [];
+
+      const disposeAll = () => {
+        if (prevSource) {
+          try {
+            prevSource.stop();
+            prevSource.disconnect();
+          } catch (_) {
+            // ignore already stopped node
+          }
         }
-        this.sourceNode = null;
-      }
-      if (this.extraNodes.length) {
-        for (const node of this.extraNodes) {
+        for (const node of prevExtras) {
           try {
             if (typeof node.stop === 'function') node.stop();
             node.disconnect();
@@ -442,16 +494,28 @@
             // ignore already stopped node
           }
         }
-        this.extraNodes = [];
-      }
-      if (this.gainNode) {
-        try {
-          this.gainNode.disconnect();
-        } catch (_) {
-          // ignore
+        if (prevGain) {
+          try {
+            prevGain.disconnect();
+          } catch (_) {
+            // ignore
+          }
         }
-        this.gainNode = null;
+      };
+
+      if (prevGain && this.ctx && this.ctx.state === 'running') {
+        try {
+          const t = this.ctx.currentTime;
+          prevGain.gain.cancelScheduledValues(t);
+          prevGain.gain.setValueAtTime(Math.max(0.0001, prevGain.gain.value), t);
+          prevGain.gain.linearRampToValueAtTime(0.0001, t + 0.18);
+          setTimeout(disposeAll, 210);
+          return;
+        } catch (_) {
+          // fallback to immediate dispose
+        }
       }
+      disposeAll();
     },
 
     chime() {
@@ -1961,6 +2025,14 @@
     iframe.classList.remove('is-hidden');
     $('player-empty-state').classList.add('is-hidden');
 
+    const fbBar = $('yt-fallback-bar');
+    const fbLink = $('yt-open-youtube');
+    if (fbBar && fbLink) {
+      fbLink.href = `https://www.youtube.com/watch?v=${id}`;
+      $('yt-fallback-msg').textContent = 'Video restricted or won\'t embed?';
+      fbBar.classList.remove('is-errored', 'is-hidden');
+    }
+
     state.studyClockSec = 0;
     state.lockedTimestampSec = null;
     syncStudyClockUI();
@@ -2765,6 +2837,7 @@
       { id: 'audio-hall', label: 'Acoustic Shield: Exam Hall + 60 BPM Pulse', category: 'AUDIO', run: () => audioEngine.setMode('hall') },
       { id: 'audio-gamma', label: 'Acoustic Shield: 40Hz Gamma Binaural', category: 'AUDIO', run: () => audioEngine.setMode('gamma') },
       { id: 'audio-drone', label: 'Acoustic Shield: Synth Drone (110Hz/165Hz)', category: 'AUDIO', run: () => audioEngine.setMode('drone') },
+      { id: 'audio-calm852', label: 'Acoustic Shield: 852 Hz Calm Tone', category: 'AUDIO', run: () => audioEngine.setMode('calm852') },
       { id: 'audio-off', label: 'Acoustic Shield: Silence', category: 'AUDIO', run: () => audioEngine.setMode('off') },
       { id: 'canvas-aurora', label: 'Ambient Canvas: Breathing Aurora', category: 'VISUAL', run: () => ambientCanvas.setTheme('aurora') },
       { id: 'canvas-rain', label: 'Ambient Canvas: Rain Matrix', category: 'VISUAL', run: () => ambientCanvas.setTheme('rain') },
@@ -3176,13 +3249,24 @@
     showYtmError('');
     const originParam = encodeURIComponent(window.location.origin);
     const embedUrl = target.kind === 'playlist'
-      ? `https://www.youtube-nocookie.com/embed/videoseries?list=${encodeURIComponent(target.listId)}&rel=0&modestbranding=1&origin=${originParam}`
-      : `https://www.youtube-nocookie.com/embed/${target.videoId}?rel=0&modestbranding=1&iv_load_policy=3${target.listId ? `&list=${encodeURIComponent(target.listId)}` : ''}&origin=${originParam}`;
+      ? `https://www.youtube-nocookie.com/embed/videoseries?list=${encodeURIComponent(target.listId)}&rel=0&modestbranding=1&enablejsapi=1&origin=${originParam}`
+      : `https://www.youtube-nocookie.com/embed/${target.videoId}?rel=0&modestbranding=1&iv_load_policy=3&enablejsapi=1${target.listId ? `&list=${encodeURIComponent(target.listId)}` : ''}&origin=${originParam}`;
+
+    const directUrl = target.kind === 'playlist'
+      ? `https://www.youtube.com/playlist?list=${encodeURIComponent(target.listId)}`
+      : `https://www.youtube.com/watch?v=${target.videoId}${target.listId ? `&list=${encodeURIComponent(target.listId)}` : ''}`;
 
     const iframe = $('ytm-iframe');
     if (iframe) {
       iframe.src = embedUrl;
       iframe.classList.remove('is-hidden');
+    }
+    const ytmBar = $('ytm-fallback-bar');
+    const ytmOpenLink = $('ytm-open-youtube');
+    if (ytmBar && ytmOpenLink) {
+      ytmOpenLink.href = directUrl;
+      $('ytm-fallback-msg').textContent = `${label || target.videoId || 'Playlist'} — Playback restricted or unavailable?`;
+      ytmBar.classList.remove('is-errored', 'is-hidden');
     }
     setMusicDrawerTab('ytm');
     toggleSpotifyDrawer(true);
@@ -3837,14 +3921,29 @@
       }
     });
 
-    // Listen to YouTube postMessage time sync when available
+    // Listen to YouTube postMessage time sync and embed error fallback events
     window.addEventListener('message', (event) => {
       if (!String(event.origin).includes('youtube')) return;
       try {
         const msg = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
-        if (msg && msg.info && typeof msg.info.currentTime === 'number') {
+        if (msg && msg.info && typeof msg.info.currentTime === 'number' && event.source === $('yt-iframe')?.contentWindow) {
           state.studyClockSec = Math.floor(msg.info.currentTime);
           syncStudyClockUI();
+        }
+        if (msg && msg.event === 'onError') {
+          if (event.source === $('ytm-iframe')?.contentWindow) {
+            $('ytm-fallback-bar')?.classList.add('is-errored');
+            $('ytm-fallback-bar')?.classList.remove('is-hidden');
+            if ($('ytm-fallback-msg')) {
+              $('ytm-fallback-msg').textContent = 'This YouTube track blocks embedded playback — open directly on YouTube:';
+            }
+          } else if (event.source === $('yt-iframe')?.contentWindow) {
+            $('yt-fallback-bar')?.classList.add('is-errored');
+            $('yt-fallback-bar')?.classList.remove('is-hidden');
+            if ($('yt-fallback-msg')) {
+              $('yt-fallback-msg').textContent = 'Embed restricted by video uploader — watch directly on YouTube:';
+            }
+          }
         }
       } catch (_) {
         // ignore non-JSON postMessages

@@ -2846,6 +2846,54 @@ kbd {
   font-size: 13px !important;
 }
 
+/* YouTube Music Vibe Groups & Embed Fallback Bar */
+.ytm-vibe-groups {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ytm-vibe-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-void);
+  border: 1px solid var(--border-hairline);
+}
+
+.ytm-vibe-label {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+}
+
+.yt-fallback-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  margin-bottom: 10px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-void);
+  border: 1px solid var(--border-hairline);
+}
+
+.yt-fallback-bar.is-errored {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: var(--amber-dim);
+}
+
+@media (max-width: 960px) {
+  .ytm-vibe-groups {
+    grid-template-columns: 1fr;
+  }
+}
+
 .task-subtask-toggle {
   background: transparent;
   border: 1px solid var(--border-hairline);

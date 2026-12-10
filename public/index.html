@@ -71,6 +71,7 @@
             <option value="brown">Brown</option>
             <option value="pink">Pink</option>
             <option value="drone">Drone</option>
+            <option value="calm852">852 Hz Calm Tone</option>
           </select>
           <label class="topbar-vol-wrap" title="Soundscape Volume (0%–100%)">
             <input type="range" id="topbar-audio-volume" class="audio-slider-compact" min="0" max="100" step="1" value="28" aria-label="Soundscape Volume" />
@@ -133,13 +134,31 @@
         </div>
 
         <div id="music-panel-ytm" class="is-hidden">
-          <div class="spotify-presets" style="margin-bottom: 10px;">
-            <button type="button" class="chip-btn" data-ytm-preset="lTRiuFIWV54" data-ytm-label="Lofi Hip Hop Radio">Lofi Hip Hop Radio</button>
-            <button type="button" class="chip-btn" data-ytm-preset="lCOF9LN_Zxs" data-ytm-label="Ambient Study Piano">Ambient Study Piano</button>
-            <button type="button" class="chip-btn" data-ytm-preset="4xDzrJKXOOY" data-ytm-label="Deep Focus Synthwave">Deep Focus Synthwave</button>
-            <button type="button" class="chip-btn" data-ytm-preset="Dx5qFachd3A" data-ytm-label="Rain &amp; Jazz">Rain &amp; Jazz</button>
-            <button type="button" class="chip-btn" data-ytm-preset="mPZkdNFkNps" data-ytm-label="Cozy Rain Focus">Cozy Rain Focus</button>
-            <button type="button" class="chip-btn" data-ytm-preset="WPni755-Krg" data-ytm-label="Classical Focus">Classical Focus</button>
+          <div class="ytm-vibe-groups" style="margin-bottom: 10px;">
+            <div class="ytm-vibe-row">
+              <span class="ytm-vibe-label mono">DEEP FOCUS / STUDY</span>
+              <div class="spotify-presets">
+                <button type="button" class="chip-btn" data-ytm-preset="lTRiuFIWV54" data-ytm-label="1 A.M Study Session">1 A.M Study Session</button>
+                <button type="button" class="chip-btn" data-ytm-preset="WPni755-Krg" data-ytm-label="Alpha Waves Study">Alpha Waves Study</button>
+                <button type="button" class="chip-btn" data-ytm-preset="n61ULEU7CO0" data-ytm-label="Best of Lofi Hip Hop">Best of Lofi Hip Hop</button>
+              </div>
+            </div>
+            <div class="ytm-vibe-row">
+              <span class="ytm-vibe-label mono">CALM / WIND-DOWN</span>
+              <div class="spotify-presets">
+                <button type="button" class="chip-btn" data-ytm-preset="lCOF9LN_Zxs" data-ytm-label="Ambient Study Piano">Ambient Study Piano</button>
+                <button type="button" class="chip-btn" data-ytm-preset="mPZkdNFkNps" data-ytm-label="Rain &amp; Thunder Focus">Rain &amp; Thunder</button>
+                <button type="button" class="chip-btn" data-ytm-preset="Dx5qFachd3A" data-ytm-label="Rain &amp; Jazz Café">Rain &amp; Jazz</button>
+              </div>
+            </div>
+            <div class="ytm-vibe-row">
+              <span class="ytm-vibe-label mono">HIGH-ENERGY / CODING</span>
+              <div class="spotify-presets">
+                <button type="button" class="chip-btn" data-ytm-preset="4xDzrJKXOOY" data-ytm-label="Deep Focus Synthwave">Deep Focus Synthwave</button>
+                <button type="button" class="chip-btn" data-ytm-preset="f02mOEt11OQ" data-ytm-label="Code-Fi Lofi Beats">Code-Fi Beats</button>
+                <button type="button" class="chip-btn" data-ytm-preset="M5QY2_8704o" data-ytm-label="Chillstep Programming">Chillstep Coding</button>
+              </div>
+            </div>
           </div>
           <div class="ytm-forms-grid">
             <form id="ytm-url-form" class="spotify-form">
@@ -175,6 +194,16 @@
               loading="lazy"
               title="YouTube Music Focus Embed"
             ></iframe>
+            <div class="yt-fallback-bar is-hidden" id="ytm-fallback-bar">
+              <span class="mono note-time-meta" id="ytm-fallback-msg">Playback restricted or unavailable?</span>
+              <a
+                id="ytm-open-youtube"
+                class="btn-ghost btn-sm"
+                href="#"
+                target="_blank"
+                rel="noopener noreferrer"
+              >Open on YouTube &#8599;</a>
+            </div>
           </div>
         </div>
       </div>
@@ -349,6 +378,7 @@
                 <button type="button" class="chip-btn" data-audio="hall">Exam Hall</button>
                 <button type="button" class="chip-btn" data-audio="gamma">40Hz Gamma</button>
                 <button type="button" class="chip-btn" data-audio="drone">Drone</button>
+                <button type="button" class="chip-btn" data-audio="calm852">852 Hz Calm</button>
               </div>
               <label class="gain-control" title="Noise Volume">
                 <span class="mono">VOL</span>
@@ -568,8 +598,19 @@
                 class="yt-iframe is-hidden"
                 title="FocusTube Distraction-Free Video Player"
                 allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                referrerpolicy="strict-origin-when-cross-origin"
                 allowfullscreen
               ></iframe>
+            </div>
+            <div class="yt-fallback-bar is-hidden" id="yt-fallback-bar">
+              <span class="mono note-time-meta" id="yt-fallback-msg">Video restricted or won't embed?</span>
+              <a
+                id="yt-open-youtube"
+                class="btn-ghost btn-sm"
+                href="#"
+                target="_blank"
+                rel="noopener noreferrer"
+              >Open on YouTube &#8599;</a>
             </div>
 
             <!-- Study Clock & Timestamp Scrubber -->
