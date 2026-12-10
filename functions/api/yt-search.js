@@ -38,11 +38,14 @@ export async function onRequestGet(context) {
     const ytData = await ytRes.json().catch(() => ({}));
 
     if (!ytRes.ok) {
+      const detail = ytData.error?.message || '';
       return json({
         ok: false,
         configured: true,
         results: [],
-        message: ytData.error?.message || `YouTube search unavailable (${ytRes.status}). Paste a YouTube URL or pick a preset.`
+        message: detail
+          ? `YouTube API error (${ytRes.status}): ${detail}`
+          : `YouTube search unavailable (${ytRes.status}). Paste a YouTube URL or pick a preset.`
       });
     }
 

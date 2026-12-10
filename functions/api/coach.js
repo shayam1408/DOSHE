@@ -209,7 +209,7 @@ export async function onRequestPost(context) {
   const headerKey = String(request.headers.get('x-gemini-api-key') || '').trim();
   const envKey = String(env?.GEMINI_API_KEY || '').trim();
   const apiKey = headerKey || envKey;
-  const model = String(env?.GEMINI_MODEL || 'gemini-2.5-flash').trim() || 'gemini-2.5-flash';
+  const model = String(env?.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim() || 'gemini-3.5-flash-lite';
 
   if (!apiKey) {
     return json(runOfflineFallback({ mode: rawMode, videoId, videoTitle, notes, transcript, intention }));

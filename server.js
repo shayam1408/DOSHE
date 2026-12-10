@@ -919,7 +919,7 @@ function createApp(options = {}) {
 
     const model = typeof process.env.GEMINI_MODEL === 'string' && process.env.GEMINI_MODEL.trim()
       ? process.env.GEMINI_MODEL.trim()
-      : 'gemini-2.5-flash';
+      : 'gemini-3.5-flash-lite';
 
     const payload = await runGeminiStudyCoach({
       apiKey,

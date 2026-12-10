@@ -389,7 +389,7 @@ function runLocalStudyCoach({
  */
 async function runGeminiStudyCoach({
   apiKey,
-  model = 'gemini-2.5-flash',
+  model = 'gemini-3.5-flash-lite',
   mode = 'study_pack',
   video_id = '',
   video_title = 'FocusTube Study Session',

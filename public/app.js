@@ -2341,7 +2341,7 @@
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 18000);
     try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`;
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2423,7 +2423,7 @@
 
       return {
         api_version: 'v1',
-        engine: 'gemini-2.5-flash',
+        engine: 'gemini-3.5-flash-lite',
         ai_provider: 'gemini',
         fallback_used: false,
         latency_ms: Math.max(1, Math.round(performance.now() - start)),
