@@ -1,4 +1,4 @@
-const CACHE_NAME = 'doshe-shell-v1';
+const CACHE_NAME = 'doshe-shell-v2';
 const CORE_ASSETS = [
   '/',
   '/index.html',

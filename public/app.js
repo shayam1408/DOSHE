@@ -2503,15 +2503,40 @@
 
     try {
       const userKey = getStoredGeminiKey();
-      let payload;
-      if (state.staticApiMode && userKey) {
-        payload = await callBrowserGeminiCoach(userKey, requestBody);
-      } else {
-        payload = await api('/api/coach', {
+      let payload = null;
+
+      // Always try live /api/coach first (supports Cloudflare Pages Functions even when CRUD APIs use localStorage)
+      try {
+        const res = await fetch('/api/coach', {
           method: 'POST',
-          headers: userKey ? { 'x-gemini-api-key': userKey } : {},
+          cache: 'no-store',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(userKey ? { 'x-gemini-api-key': userKey } : {})
+          },
           body: JSON.stringify(requestBody)
         });
+        const ct = res.headers.get('content-type') || '';
+        if (ct.includes('application/json')) {
+          const parsed = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(parsed.error?.message || parsed.error || `Request failed (${res.status})`);
+          }
+          payload = parsed;
+        }
+      } catch (networkOrApiErr) {
+        if (networkOrApiErr && !String(networkOrApiErr.message || '').includes('fetch')) {
+          // Real API validation error should still surface cleanly
+          if (/mode must be|Provide notes/i.test(networkOrApiErr.message || '')) {
+            throw networkOrApiErr;
+          }
+        }
+      }
+
+      if (!payload) {
+        payload = userKey
+          ? await callBrowserGeminiCoach(userKey, requestBody)
+          : localApiStore.request('/api/coach', { method: 'POST', body: JSON.stringify(requestBody) });
       }
 
       const provider = payload.ai_provider === 'gemini' ? 'gemini' : 'offline';
@@ -3287,10 +3312,29 @@
     }
 
     try {
-      const data = await api(`/api/yt-search?q=${encodeURIComponent(q)}`);
+      const endpoint = `/api/yt-search?q=${encodeURIComponent(q)}`;
+      let data = null;
+      try {
+        const res = await fetch(endpoint, {
+          method: 'GET',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' }
+        });
+        const ct = res.headers.get('content-type') || '';
+        if (ct.includes('application/json')) {
+          data = await res.json().catch(() => null);
+        }
+      } catch (_) {
+        data = null;
+      }
+
+      if (!data) {
+        data = localApiStore.request(endpoint, { method: 'GET' });
+      }
+
       const results = Array.isArray(data.results) ? data.results : [];
-      if (!results.length) {
-        const msg = data.message || 'No embeddable results found. Paste a direct URL above or pick a preset.';
+      if (data.configured === false || data.ok === false || !results.length) {
+        const msg = data.message || data.error || (data.configured ? 'No embeddable results found for that query.' : 'YouTube search unavailable. Paste a direct URL above or pick a preset.');
         if (box) box.innerHTML = `<div class="ytm-empty-msg">${escapeHtml(msg)}</div>`;
         return;
       }
